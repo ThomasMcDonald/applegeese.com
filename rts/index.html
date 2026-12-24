@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+        />
+        <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+        <link rel="icon" type="image/png" sizes="32x32" href="../favicon.svg" />
+        <link rel="icon" type="image/png" sizes="16x16" href="../favicon.svg" />
+        <link rel="apple-touch-icon" sizes="180x180" href="../favicon.svg" />
+        <link rel="shortcut icon" href="../favicon.svg" />
+        <title>Orchard Warfare RTS — AppleGeese</title>
+        <meta
+            name="description"
+            content="Play Orchard Warfare on AppleGeese — command your geese, gather apples, build your army, and defeat the fox den in this RTS game."
+        />
+        <link rel="canonical" href="https://applegeese.com/rts/" />
+        <meta name="theme-color" content="#1a1a2e" />
+        <meta property="og:title" content="Orchard Warfare RTS — AppleGeese" />
+        <meta
+            property="og:description"
+            content="Command your geese, gather apples, and defeat the fox den in Orchard Warfare — a goose-themed real-time strategy game."
+        />
+        <meta property="og:url" content="https://applegeese.com/rts/" />
+        <meta property="og:type" content="game" />
+        <meta property="og:site_name" content="AppleGeese" />
+        <!-- Interim share image; a 1200x630 PNG/WebP would perform better on social platforms -->
+        <meta property="og:image" content="https://applegeese.com/favicon.svg" />
+        <meta name="twitter:card" content="summary" />
+        <meta name="twitter:title" content="Orchard Warfare RTS — AppleGeese" />
+        <meta
+            name="twitter:description"
+            content="Command your geese and defeat the fox den in this goose-themed RTS."
+        />
+        <meta name="twitter:image" content="https://applegeese.com/favicon.svg" />
+        <link rel="stylesheet" href="css/style.css" />
+    </head>
+    <body>
+        <!-- Main Menu Overlay -->
+        <div id="main-menu" class="screen-overlay">
+            <div class="screen-title">⚔️ Orchard Warfare</div>
+            <div class="screen-subtitle">Command your geese and defend the orchard!</div>
+            <button class="menu-btn" id="btn-play">▶ Play</button>
+            <button class="menu-btn secondary" id="btn-tutorial-menu">Tutorial</button>
+            <a href="../" class="menu-btn secondary">← Home</a>
+        </div>
+
+        <!-- First-time Welcome Screen -->
+        <div id="welcome-screen" class="screen-overlay" style="display:none">
+            <div class="screen-title" style="font-size:36px">👋 Welcome!</div>
+            <div class="screen-subtitle">Welcome to Orchard Warfare!<br>This is your first time playing.<br>Would you like to start with the tutorial?</div>
+            <button class="menu-btn" id="btn-welcome-tutorial">Start Tutorial</button>
+            <button class="menu-btn secondary" id="btn-welcome-skip">Skip</button>
+        </div>
+
+        <!-- Game Setup Screen -->
+        <div id="game-setup" class="screen-overlay" style="display:none">
+            <div class="screen-title" style="font-size:34px">Game Setup</div>
+            <div class="difficulty-group">
+                <div class="difficulty-group-label">AI Difficulty</div>
+                <label class="difficulty-option">
+                    <div class="difficulty-row">
+                        <input type="radio" name="difficulty" value="easy" id="diff-easy">
+                        <span class="difficulty-name">Easy</span>
+                    </div>
+                    <div class="difficulty-desc">Slower economy · Smaller armies · Longer attack intervals</div>
+                </label>
+                <label class="difficulty-option">
+                    <div class="difficulty-row">
+                        <input type="radio" name="difficulty" value="normal" id="diff-normal" checked>
+                        <span class="difficulty-name">Normal</span>
+                    </div>
+                    <div class="difficulty-desc">Balanced economy and aggression</div>
+                </label>
+                <label class="difficulty-option">
+                    <div class="difficulty-row">
+                        <input type="radio" name="difficulty" value="hard" id="diff-hard">
+                        <span class="difficulty-name">Hard</span>
+                    </div>
+                    <div class="difficulty-desc">Faster gathering · Larger armies · Attacks sooner</div>
+                </label>
+            </div>
+            <button class="menu-btn" id="btn-start-game">Start Game</button>
+            <button class="menu-btn secondary" id="btn-setup-back">← Back</button>
+        </div>
+
+        <!-- Pause Menu Overlay -->
+        <div id="pause-menu" class="screen-overlay" style="display:none">
+            <div class="screen-title" style="font-size:38px">Paused</div>
+            <button class="menu-btn" id="btn-resume">Resume</button>
+            <button class="menu-btn secondary" id="btn-restart">Restart</button>
+            <button class="menu-btn secondary" id="btn-main-menu-pause">Main Menu</button>
+        </div>
+
+        <!-- Tutorial Panel -->
+        <div id="tutorial-panel">
+            <div class="tutorial-step-label" id="tutorial-step-label">Step 1 of 3</div>
+            <div class="tutorial-message" id="tutorial-message">Select your geese by clicking or dragging over them.</div>
+            <button class="tutorial-skip-btn" id="btn-skip-tutorial">Skip tutorial</button>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+
+        <div id="hud" style="display:none">
+            <div id="hud-left">
+                <div class="hud-item">
+                    <span class="hud-icon">🍎</span>
+                    <span id="apple-count">50</span>
+                </div>
+                <div class="hud-item">
+                    <span class="hud-icon">🪿</span>
+                    <span id="unit-count">3</span>
+                </div>
+            </div>
+            <div class="hud-title">⚔️ Orchard Warfare</div>
+            <div id="hud-right">
+                <div class="hud-item" style="opacity:0.75;border-right:1px solid rgba(255,255,255,0.2);padding-right:20px;margin-right:8px">
+                    <span class="hud-icon">🐺</span>
+                    <span id="enemy-unit-count">0</span>
+                </div>
+                <a href="../" class="hud-back">← Home</a>
+            </div>
+        </div>
+
+        <div id="controls-hint">
+            WASD / ↑↓←→: Pan &nbsp;|&nbsp; Scroll: Zoom &nbsp;|&nbsp;
+            Left-drag: Select &nbsp;|&nbsp; Right-click: Move / Gather / Attack &nbsp;|&nbsp;
+            Click 🏠: Build menu
+        </div>
+
+        <div id="info-panel">
+            <div id="info-content"></div>
+        </div>
+
+        <div id="mobile-bar">
+            <button type="button" class="mobile-cmd-btn active" id="btn-cmd-move" data-cmd="move">👆 Move</button>
+            <button type="button" class="mobile-cmd-btn" id="btn-cmd-attack" data-cmd="attack">⚔️ Attack</button>
+            <button type="button" class="mobile-cmd-btn" id="btn-cmd-gather" data-cmd="gather">🌳 Gather</button>
+        </div>
+
+        <div id="game-over">
+            <h1 id="game-over-title">Defeat! 😢</h1>
+            <p id="game-over-msg">Your nest has been destroyed!</p>
+            <button onclick="startGame(game.difficultyKey, game.isTutorial)">Play Again</button>
+            <button onclick="returnToMainMenu()" style="margin-top:8px;background:rgba(255,255,255,0.15)">Main Menu</button>
+        </div>
+
+        <!-- Game scripts — load order matters (dependencies first) -->
+        <script src="js/constants.js"></script>
+        <script src="js/utils.js"></script>
+        <script src="js/pathfinding.js"></script>
+        <script src="js/entities.js"></script>
+        <script src="js/map.js"></script>
+        <script src="js/enemy.js"></script>
+        <script src="js/camera.js"></script>
+        <script src="js/game.js"></script>
+        <script src="js/renderer.js"></script>
+        <script src="js/ui.js"></script>
+        <script src="js/input.js"></script>
+        <script src="js/main.js"></script>
+    </body>
+</html>

@@ -2,64 +2,162 @@
 <html lang="en">
     <head>
         <meta charset="UTF-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-        <title>AppleGeese — Goose Snake in the Orchard</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>AppleGeese — Goose Games &amp; AI Projects</title>
         <meta
             name="description"
-            content="One goose, one orchard, and way too many apples. Click a goose to grow the longest neck in this animated snake game, crafted in Blood and WebAssembly."
+            content="Play goose-themed browser games on AppleGeese — Farm, Goose, Idle, Orchard Warfare RTS, and Honk Defense. AI-crafted fun at applegeese.com."
         />
         <link rel="canonical" href="https://applegeese.com/" />
-        <meta name="theme-color" content="#fff7e5" />
-        <meta property="og:title" content="AppleGeese — Goose Snake in the Orchard" />
+        <meta name="theme-color" content="#1a1a2e" />
+
+        <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+        <link rel="icon" type="image/png" sizes="32x32" href="favicon.svg" />
+        <link rel="icon" type="image/png" sizes="16x16" href="favicon.svg" />
+        <link rel="apple-touch-icon" sizes="180x180" href="favicon.svg" />
+        <link rel="shortcut icon" href="favicon.svg" />
+
+        <meta
+            property="og:title"
+            content="AppleGeese — Goose Games &amp; AI Projects"
+        />
         <meta
             property="og:description"
-            content="Click a goose, grow the longest neck in the orchard. An animated classic snake game written in Blood."
+            content="Play goose-themed browser games — Farm, Goose, Idle, Orchard Warfare RTS, and Honk Defense. AI-crafted fun at applegeese.com."
         />
         <meta property="og:url" content="https://applegeese.com/" />
         <meta property="og:type" content="website" />
         <meta property="og:site_name" content="AppleGeese" />
-        <meta property="og:image" content="https://applegeese.com/assets/og.png" />
-        <meta property="og:image:width" content="1200" />
-        <meta property="og:image:height" content="630" />
-        <meta name="twitter:card" content="summary_large_image" />
-        <meta name="twitter:title" content="AppleGeese — Goose Snake in the Orchard" />
-        <meta name="twitter:description" content="Click a goose, grow the longest neck in the orchard. Written in Blood and compiled to WebAssembly." />
-        <meta name="twitter:image" content="https://applegeese.com/assets/og.png" />
-        <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-        <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png" />
-        <link rel="stylesheet" href="assets/site.css" />
+        <!-- Interim share image; a 1200x630 PNG/WebP would perform better on social platforms -->
+        <meta property="og:image" content="https://applegeese.com/favicon.svg" />
+
+        <meta name="twitter:card" content="summary" />
+        <meta
+            name="twitter:title"
+            content="AppleGeese — Goose Games &amp; AI Projects"
+        />
+        <meta
+            name="twitter:description"
+            content="Play goose-themed browser games — Farm, Goose, Idle, Orchard Warfare RTS, and Honk Defense."
+        />
+        <meta
+            name="twitter:image"
+            content="https://applegeese.com/favicon.svg"
+        />
+
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+            rel="stylesheet"
+        />
+        <link rel="stylesheet" href="assets/home/home.css" />
+        <!-- Warms the goose game soundtrack before the player gets there -->
+        <link
+            rel="preload"
+            href="assets/goose/arcade.mp3"
+            as="audio"
+            type="audio/mpeg"
+        />
+
+        <script type="application/ld+json">
+            {
+                "@context": "https://schema.org",
+                "@type": "WebSite",
+                "name": "AppleGeese",
+                "url": "https://applegeese.com/",
+                "description": "A collection of goose-themed browser games and AI-crafted projects.",
+                "hasPart": [
+                    {
+                        "@type": "VideoGame",
+                        "name": "Apple Goose Farm",
+                        "url": "https://applegeese.com/farm.html"
+                    },
+                    {
+                        "@type": "VideoGame",
+                        "name": "Goose Game",
+                        "url": "https://applegeese.com/goose.html"
+                    },
+                    {
+                        "@type": "VideoGame",
+                        "name": "Idle Goose Game",
+                        "url": "https://applegeese.com/idle.html"
+                    },
+                    {
+                        "@type": "VideoGame",
+                        "name": "Orchard Warfare",
+                        "url": "https://applegeese.com/rts/"
+                    },
+                    {
+                        "@type": "VideoGame",
+                        "name": "Honk Defense",
+                        "url": "https://applegeese.com/td/"
+                    }
+                ]
+            }
+        </script>
     </head>
-    <body data-screen="boot">
-        <h1 class="visually-hidden">AppleGeese — Goose Snake</h1>
-        <main id="game-main" aria-label="AppleGeese snake game">
-            <div
-                id="surface"
-                role="group"
-                aria-label="AppleGeese interactive game"
-                data-height="auto"
-                data-capture-scroll="true"
-                tabindex="-1"
-            >
-                <canvas id="back" aria-hidden="true"></canvas>
-                <canvas id="labels" aria-hidden="true"></canvas>
-                <div id="access"></div>
+
+    <body>
+        <main class="content-container">
+            <div class="visually-hidden">
+                <h1>AppleGeese</h1>
+                <p>
+                    Goose-themed games — Farm, Goose, Idle, Orchard Warfare RTS,
+                    and Honk Defense
+                </p>
             </div>
 
-            <div id="boot-scene" aria-hidden="true">
-                <div class="boot-sky">
-                    <div class="boot-card">
-                        <div class="boot-emoji">🍎</div>
-                        <p class="boot-brand">AppleGeese</p>
-                        <p class="boot-sub">Waking the orchard…</p>
-                        <p id="boot-error" class="boot-error" role="status"></p>
-                    </div>
-                </div>
-            </div>
+            <nav class="game-nav" id="gameNav" aria-label="Games">
+                <a class="game-nav-link" href="farm.html">Farm</a>
+                <a class="game-nav-link" href="goose.html">Goose</a>
+                <a class="game-nav-link" href="idle.html">Idle</a>
+                <a class="game-nav-link" href="rts/">RTS</a>
+                <a class="game-nav-link" href="td/">TD</a>
+                <a class="game-nav-link" href="about.html">About</a>
+            </nav>
 
-            <a class="about-link" href="/about.html">About</a>
-            <p id="sr-score" class="visually-hidden">Score 0. Best 0.</p>
-            <p id="sr-status" class="visually-hidden" aria-live="polite">Loading AppleGeese.</p>
+            <div class="emoji-row" id="emojiRow">
+                <span class="fade-in delay-1">
+                    <button
+                        class="apple-button"
+                        id="appleButton"
+                        type="button"
+                        aria-label="Feed the geese"
+                    >
+                        🍎
+                    </button>
+                </span>
+                <span class="geese fade-in delay-2">
+                    <a class="goose-link" href="farm.html">
+                        <span class="goose-emoji" aria-hidden="true">🪿</span>
+                        <span class="goose-name">Farm</span>
+                    </a>
+                    <a class="goose-link" href="goose.html" id="playableGoose">
+                        <span
+                            class="goose-emoji"
+                            id="wiggleGoose"
+                            aria-hidden="true"
+                            >🪿</span
+                        >
+                        <span class="goose-name">Goose</span>
+                    </a>
+                    <a class="goose-link" href="idle.html">
+                        <span class="goose-emoji" aria-hidden="true">🪿</span>
+                        <span class="goose-name">Idle</span>
+                    </a>
+                    <a class="goose-link" href="rts/">
+                        <span class="goose-emoji" aria-hidden="true">🪿</span>
+                        <span class="goose-name">RTS</span>
+                    </a>
+                    <a class="goose-link" href="td/">
+                        <span class="goose-emoji" aria-hidden="true">🪿</span>
+                        <span class="goose-name">TD</span>
+                    </a>
+                </span>
+            </div>
         </main>
-        <script type="module" src="assets/host/host.js"></script>
+
+        <script src="assets/home/home.js"></script>
     </body>
 </html>

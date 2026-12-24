@@ -1,7 +1,1 @@
 .gstack/
-.wrangler/
-.blood-stage/
-.cache/
-.blood/
-dist/
-*.tmp
