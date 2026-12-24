@@ -1,0 +1,887 @@
+/// Scene model, choreography, drawing, and input for AppleGeese.
+namespace applegeese.scene
+
+priv const COLS: i32 = 20
+priv const ROWS: i32 = 16
+priv const ENTER_MS: f32 = 1080.0
+priv const DIE_MS: f32 = 760.0
+priv const PI: f32 = 3.14159265
+priv const TAU: f32 = 6.2831853
+
+@derive(Copy, Eq)
+pub enum Screen {
+    Home
+    Entering
+    Playing
+    Paused
+    Dying
+    GameOver
+}
+
+pub fn Screen.code(s: applegeese.scene.Screen) -> u32 {
+    match s {
+        Screen.Home => 0u32
+        Screen.Entering => 1u32
+        Screen.Playing => 2u32
+        Screen.Paused => 3u32
+        Screen.Dying => 4u32
+        Screen.GameOver => 5u32
+    }
+}
+
+@derive(Copy)
+pub enum Msg {
+    PickGoose(u64)
+    Start
+    Frame
+    Turn(applegeese.rules.Dir)
+    Primary
+    TogglePause
+    Restart
+    GoHome
+    ToggleTheme
+    ToggleSound
+    Pointer { x: f32, y: f32 }
+    SwipeStart { x: f32, y: f32 }
+    SwipeMove { x: f32, y: f32 }
+    SwipeEnd { x: f32, y: f32 }
+    Blur
+}
+
+pub struct Model {
+    pub screen: applegeese.scene.Screen
+    pub dark: bool
+    pub reduced: bool
+    pub sound_on: bool
+    pub eat_seq: u64
+    pub sfx_seq: u64
+    pub sfx_kind: u64
+    pub best: u64
+    pub snake: applegeese.rules.Board
+    pub clock_s: f32
+    pub phase_ms: f32
+    pub last_ns: u64
+    pub timer_queued: bool
+    pub picked: u64
+    pub pointer_x: f32
+    pub pointer_y: f32
+    pub head_angle: f32
+    pub eat_cell_x: i32
+    pub eat_cell_y: i32
+    pub eat_flash_ms: f32
+    pub death_cause: applegeese.rules.Over
+    pub new_best: bool
+    pub swipe_on: bool
+    pub swipe_x: f32
+    pub swipe_y: f32
+}
+
+@derive(Copy)
+pub struct Config {
+    pub dark: bool
+    pub reduced: bool
+    pub sound_on: bool
+}
+
+pub fn Model.new(cfg: applegeese.scene.Config) -> applegeese.scene.Model {
+    applegeese.scene.Model {
+        screen: .Home
+        dark: cfg.dark
+        reduced: cfg.reduced
+        sound_on: cfg.sound_on
+        eat_seq: 0u64
+        sfx_seq: 0u64
+        sfx_kind: 0u64
+        best: 0u64
+        snake: applegeese.rules.Board.new(applegeese.scene.COLS, applegeese.scene.ROWS, 0u64, 12345u64)
+        clock_s: 0.0
+        phase_ms: 0.0
+        last_ns: 0u64
+        timer_queued: false
+        picked: 2u64
+        pointer_x: -1000.0
+        pointer_y: -1000.0
+        head_angle: 0.0
+        eat_cell_x: 0
+        eat_cell_y: 0
+        eat_flash_ms: 9999.0
+        death_cause: .Alive
+        new_best: false
+        swipe_on: false
+        swipe_x: 0.0
+        swipe_y: 0.0
+    }
+}
+
+priv fn zero_pad() -> ui.Insets {
+    ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true }
+}
+
+priv fn clamp01(x: f32) -> f32 { std.num.clamp<f32>(x, 0.0, 1.0) }
+
+priv fn ease(t: f32) -> f32 {
+    let u = clamp01(t)
+    u * u * (3.0 - 2.0 * u)
+}
+
+priv fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn loop_needed(s: applegeese.scene.Model) -> bool {
+    match s.screen {
+        Screen.Home => true
+        Screen.Entering => true
+        Screen.Playing => true
+        Screen.Dying => true
+        _ => false
+    }
+}
+
+priv fn pump(mut s: applegeese.scene.Model, move cmds: ui.Cmds<applegeese.scene.Msg>) -> ui.Cmds<applegeese.scene.Msg> {
+    if applegeese.scene.loop_needed(s) && !s.timer_queued {
+        s.timer_queued = true
+        cmds.after(std.time.nanos(14_000_000u64), Msg.Frame)
+    }
+    cmds
+}
+
+priv fn emit_sfx(mut s: applegeese.scene.Model, kind: u64) {
+    if s.sound_on {
+        s.sfx_seq += 1u64
+        s.sfx_kind = kind
+    }
+}
+
+priv fn dir_angle(d: applegeese.rules.Dir) -> f32 {
+    match d {
+        applegeese.rules.Dir.Right => 0.0
+        applegeese.rules.Dir.Down => applegeese.scene.PI * 0.5
+        applegeese.rules.Dir.Left => applegeese.scene.PI
+        applegeese.rules.Dir.Up => 0.0 - applegeese.scene.PI * 0.5
+    }
+}
+
+priv fn turn_toward(current: f32, target: f32, dt_ms: f32) -> f32 {
+    let delta_a = target - current
+    let diff: f32 = if delta_a > applegeese.scene.PI {
+        delta_a - applegeese.scene.TAU
+    } else if delta_a < 0.0 - applegeese.scene.PI {
+        delta_a + applegeese.scene.TAU
+    } else { delta_a }
+    current + diff * std.num.clamp<f32>(dt_ms / 60.0, 0.0, 1.0)
+}
+
+priv fn board_geom(w: f32, h: f32) -> (f32, f32, f32, f32, f32) {
+    let compact = w < 600.0
+    let top = if compact { 96.0 } else { std.num.max<f32>(88.0, h * 0.12) }
+    let bottom = if compact { h * 0.24 } else { std.num.max<f32>(54.0, h * 0.1) }
+    let side = std.num.max<f32>(16.0, w * 0.045)
+    let avail_w = std.num.max<f32>(120.0, w - side * 2.0)
+    let avail_h = std.num.max<f32>(120.0, h - top - bottom)
+    let cell = std.num.min<f32>(std.num.min<f32>(48.0, avail_w / 20.0), avail_h / 16.0)
+    let bw = cell * 20.0
+    let bh = cell * 16.0
+    let bx = (w - bw) * 0.5
+    let by = top + (avail_h - bh) * 0.5
+    (bx, by, cell, bw, bh)
+}
+
+priv fn home_ground(h: f32) -> f32 { h * 0.68 }
+
+priv fn home_goose(index: u64, w: f32, h: f32) -> (f32, f32) {
+    let narrow = w < 640.0
+    let span = if narrow { w * 0.62 } else { std.num.min<f32>(w * 0.62, 700.0) }
+    let cx = w * 0.5
+    let step = span / 4.0
+    let x = cx - span * 0.5 + index.to_f32() * step
+    let ground = applegeese.scene.home_ground(h)
+    let offset = if narrow {
+        if index % 2u64 == 0u64 { -8.0 } else { 16.0 }
+    } else {
+        if index % 2u64 == 0u64 { -6.0 } else { 10.0 }
+    }
+    (x, ground + offset)
+}
+
+priv fn home_scale(w: f32) -> f32 { std.num.clamp<f32>(w / 800.0, 0.64, 1.32) }
+
+priv fn source_for(picked: u64, slot: u64) -> u64 { (picked + slot) % 5u64 }
+
+priv fn start_run(mut s: applegeese.scene.Model, index: u64, now_ns: u64) {
+    s.picked = index % 5u64
+    s.best = std.num.max<u64>(s.best, s.snake.best)
+    s.snake = applegeese.rules.Board.new(applegeese.scene.COLS, applegeese.scene.ROWS, s.best, now_ns)
+    s.best = s.snake.best
+    s.screen = .Entering
+    s.phase_ms = 0.0
+    s.head_angle = 0.0
+    s.eat_flash_ms = 9999.0
+    s.new_best = false
+    s.swipe_on = false
+    applegeese.scene.emit_sfx(mut s, 1u64)
+}
+
+pub fn on_at(mut s: applegeese.scene.Model, move msg: applegeese.scene.Msg, move cmds: ui.Cmds<applegeese.scene.Msg>, now_ns: u64) -> ui.Cmds<applegeese.scene.Msg> {
+    let raw_dt = if s.last_ns == 0u64 || now_ns < s.last_ns {
+        16.0
+    } else {
+        (now_ns - s.last_ns).to_f64().to_f32() / 1_000_000.0
+    }
+    s.last_ns = now_ns
+    let dt = std.num.clamp<f32>(raw_dt, 0.0, 60.0)
+    let wall_dt = std.num.clamp<f32>(raw_dt, 0.0, 250.0)
+    s.timer_queued = false
+
+    match move msg {
+        Msg.Frame => {
+            s.clock_s += wall_dt * 0.001
+            s.phase_ms += wall_dt
+            s.eat_flash_ms += wall_dt
+            s.head_angle = applegeese.scene.turn_toward(s.head_angle, applegeese.scene.dir_angle(s.snake.dir), dt)
+            if s.screen is .Entering {
+                let limit = if s.reduced { 240.0 } else { applegeese.scene.ENTER_MS }
+                if s.phase_ms >= limit {
+                    s.screen = .Playing
+                    s.phase_ms = 0.0
+                }
+            } else if s.screen is .Playing {
+                let _ = s.snake.advance(dt)
+                s.best = std.num.max<u64>(s.best, s.snake.best)
+                if s.snake.last_ate {
+                    s.eat_seq += 1u64
+                    let head = s.snake.body[0u64]
+                    s.eat_cell_x = head.x
+                    s.eat_cell_y = head.y
+                    s.eat_flash_ms = 0.0
+                }
+                if !(s.snake.over is .Alive) {
+                    s.death_cause = s.snake.over
+                    s.screen = .Dying
+                    s.phase_ms = 0.0
+                    s.best = std.num.max<u64>(s.best, s.snake.best)
+                    s.new_best = s.snake.score >= s.best && s.snake.score > 0u64
+                    applegeese.scene.emit_sfx(mut s, 2u64)
+                }
+            } else if s.screen is .Dying {
+                let limit = if s.reduced { 220.0 } else { applegeese.scene.DIE_MS }
+                if s.phase_ms >= limit {
+                    s.screen = .GameOver
+                    s.phase_ms = 0.0
+                    s.swipe_on = false
+                }
+            }
+        }
+        Msg.PickGoose(i) => {
+            if s.screen is .Home {
+                applegeese.scene.start_run(mut s, i, now_ns)
+            }
+        }
+        Msg.Start => {
+            if s.screen is .Home {
+                applegeese.scene.start_run(mut s, s.picked, now_ns)
+            } else if s.screen is .GameOver {
+                applegeese.scene.start_play(mut s, now_ns)
+            }
+        }
+        Msg.Primary => {
+            if s.screen is .Home {
+                applegeese.scene.start_run(mut s, s.picked, now_ns)
+            } else if s.screen is .GameOver {
+                applegeese.scene.start_play(mut s, now_ns)
+            } else if s.screen is .Paused {
+                s.screen = .Playing
+            }
+        }
+        Msg.Restart => {
+            if !(s.screen is .Home) {
+                applegeese.scene.start_play(mut s, now_ns)
+            }
+        }
+        Msg.TogglePause => {
+            if s.screen is .Playing {
+                s.screen = .Paused
+                s.swipe_on = false
+                applegeese.scene.emit_sfx(mut s, 4u64)
+            } else if s.screen is .Paused {
+                s.screen = .Playing
+                applegeese.scene.emit_sfx(mut s, 3u64)
+            } else if s.screen is .GameOver {
+                applegeese.scene.start_play(mut s, now_ns)
+            }
+        }
+        Msg.ToggleSound => {
+            s.sound_on = !s.sound_on
+            applegeese.scene.emit_sfx(mut s, 3u64)
+        }
+        Msg.GoHome => {
+            if !(s.screen is .Home) {
+                s.best = std.num.max<u64>(s.best, s.snake.best)
+                s.screen = .Home
+                s.phase_ms = 0.0
+                s.pointer_x = -1000.0
+                s.pointer_y = -1000.0
+                s.swipe_on = false
+            }
+        }
+        Msg.ToggleTheme => {
+            s.dark = !s.dark
+            applegeese.scene.emit_sfx(mut s, 3u64)
+        }
+        Msg.Turn(d) => {
+            if s.screen is .Playing {
+                s.snake.turn(d)
+            } else if s.screen is .Home {
+                if d is .Left { s.picked = (s.picked + 4u64) % 5u64 }
+                else if d is .Right { s.picked = (s.picked + 1u64) % 5u64 }
+            }
+        }
+        Msg.Pointer { x, y } => {
+            s.pointer_x = x
+            s.pointer_y = y
+        }
+        Msg.SwipeStart { x, y } => {
+            if s.screen is .Playing {
+                s.swipe_on = true
+                s.swipe_x = x
+                s.swipe_y = y
+            }
+        }
+        Msg.SwipeMove { x, y } => {
+            if s.swipe_on && s.screen is .Playing {
+                let dx = x - s.swipe_x
+                let dy = y - s.swipe_y
+                if dx.abs() > 24.0 || dy.abs() > 24.0 {
+                    if dx.abs() > dy.abs() {
+                        s.snake.turn(if dx > 0.0 { .Right } else { .Left })
+                    } else {
+                        s.snake.turn(if dy > 0.0 { .Down } else { .Up })
+                    }
+                    s.swipe_x = x
+                    s.swipe_y = y
+                }
+            }
+        }
+        Msg.SwipeEnd { x, y } => {
+            s.swipe_on = false
+        }
+        Msg.Blur => {
+            s.swipe_on = false
+            if s.screen is .Playing { s.screen = .Paused }
+        }
+    }
+    applegeese.scene.pump(mut s, move cmds)
+}
+
+priv fn start_play(mut s: applegeese.scene.Model, now_ns: u64) {
+    s.best = std.num.max<u64>(s.best, s.snake.best)
+    s.snake = applegeese.rules.Board.new(applegeese.scene.COLS, applegeese.scene.ROWS, s.best, now_ns)
+    s.best = s.snake.best
+    s.screen = .Playing
+    s.phase_ms = 0.0
+    s.head_angle = 0.0
+    s.eat_flash_ms = 9999.0
+    s.death_cause = .Alive
+    s.new_best = false
+    s.swipe_on = false
+    applegeese.scene.emit_sfx(mut s, 1u64)
+}
+
+priv fn place<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, bw: f32, bh: f32, body: |mut ui.View<Msg>| -> ()) {
+    let ox = std.num.max<f32>(0.0, x)
+    let oy = std.num.max<f32>(0.0, y)
+    v.col(key, ui.Box { w: ui.Sizing.Fixed { pt: ox + bw + 4.0 }, h: ui.Sizing.Fixed { pt: oy + bh + 4.0 }, align: .Start, pad: zero_pad() }, { mut inner =>
+        inner.spacer("dy", ui.Sizing.Fixed { pt: 1.0 }, ui.Sizing.Fixed { pt: oy })
+        inner.row("row", ui.Box { w: ui.Sizing.Fixed { pt: ox + bw + 4.0 }, h: ui.Sizing.Fixed { pt: bh + 2.0 }, align: .Start, pad: zero_pad() }, { mut r =>
+            r.spacer("dx", ui.Sizing.Fixed { pt: ox }, ui.Sizing.Fixed { pt: 1.0 })
+            body(mut r)
+        })
+    })
+}
+
+priv fn label_at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, bw: f32, bh: f32, text: str, size: f32, face: u8, color: ui.Color, align: ui.TextAlign, alpha: f32) {
+    if alpha <= 0.01 { return }
+    let style = v.style(ui.Style {
+        font: ui.Font.aligned(size, face, align)
+        text_align: .Some(align)
+        color: .Some(color)
+        opacity: alpha
+        pad: zero_pad()
+    })
+    applegeese.scene.place(mut v, key, x, y, bw, bh, { mut inner =>
+        inner.text_box("text", text, ui.Sizing.Fixed { pt: bw }, ui.Sizing.Fixed { pt: bh }, style)
+    })
+}
+
+priv fn button_at(mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, bw: f32, bh: f32, bg: ui.Color, hover_bg: ui.Color, fg: ui.Color, border_col: ui.Color, size: f32, alpha: f32, msg: applegeese.scene.Msg) {
+    if alpha <= 0.02 { return }
+    let style = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(hover_bg)
+        pressed_bg: .Some(bg)
+        color: .Some(fg)
+        hover_color: .Some(fg)
+        pressed_color: .Some(fg)
+        border: .Some(border_col)
+        border_w: 2.0
+        radius: bh * 0.5
+        font: ui.Font.sized(size, ui.FACE_BOLD)
+        text_align: .Some(ui.TextAlign.Center)
+        opacity: alpha
+        pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 0.0, specified: true }
+    })
+    applegeese.scene.place(mut v, key, x, y, bw, bh, { mut inner =>
+        inner.button_box("btn", label, ui.Sizing.Fixed { pt: bw }, ui.Sizing.Fixed { pt: bh }, style, move msg)
+    })
+}
+
+priv fn goose_hit_button(mut v: ui.View<Msg>, index: u64, x: f32, y: f32, w: f32, h: f32) {
+    let key = match index {
+        0u64 => "goose-0"
+        1u64 => "goose-1"
+        2u64 => "goose-2"
+        3u64 => "goose-3"
+        _ => "goose-4"
+    }
+    let label = match index {
+        0u64 => "Play as Pip, the lead goose"
+        1u64 => "Play as Clover"
+        2u64 => "Play as Maple"
+        3u64 => "Play as Puddle"
+        _ => "Play as Noodle"
+    }
+    let clear = ui.Color.clear()
+    let style = v.style(ui.Style {
+        bg: .Some(clear)
+        hover_bg: .Some(clear)
+        pressed_bg: .Some(clear)
+        color: .Some(clear)
+        hover_color: .Some(clear)
+        border: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        border_w: 0.0
+        radius: h * 0.4
+        font: ui.Font.sized(14.0, ui.FACE_BOLD)
+    })
+    applegeese.scene.place(mut v, key, x, y, w, h, { mut inner =>
+        inner.button_box("btn", label, ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: h }, style, .PickGoose(index))
+    })
+}
+
+priv fn taper(n: u64, i: u64) -> f32 {
+    if n <= 3u64 { return 1.0 }
+    let from_tail = n - 1u64 - i
+    if from_tail < 3u64 { return 0.72 + from_tail.to_f32() * 0.093 }
+    1.0
+}
+
+priv fn seg_px(m: applegeese.scene.Model, i: u64, bx: f32, by: f32, cell: f32) -> (f32, f32) {
+    let (vx, vy) = m.snake.visual_pos(i)
+    (bx + (vx + 0.5) * cell, by + (vy + 0.5) * cell)
+}
+
+priv fn draw_neck_chain(mut c: ui.canvas.Ctx, m: applegeese.scene.Model, bx: f32, by: f32, cell: f32, alpha: f32, pal: applegeese.art.Palette) {
+    let n = m.snake.body.len()
+    if n == 0u64 || alpha <= 0.01 { return }
+    c.set_alpha(alpha)
+    let base_w = cell * 0.66
+
+    loop (k: u64 = n - 1u64) {
+        if k == 0u64 { break }
+        let (x0, y0) = applegeese.scene.seg_px(m, k, bx, by, cell)
+        let (x1, y1) = applegeese.scene.seg_px(m, k - 1u64, bx, by, cell)
+        let w = base_w * applegeese.scene.taper(n, k) + 5.0
+        applegeese.art.line(mut c, x0, y0, x1, y1, w, pal.ink)
+        continue(k - 1u64)
+    }
+    loop (k: u64 = n - 1u64) {
+        if k == 0u64 { break }
+        let (x0, y0) = applegeese.scene.seg_px(m, k, bx, by, cell)
+        let (x1, y1) = applegeese.scene.seg_px(m, k - 1u64, bx, by, cell)
+        let w = base_w * applegeese.scene.taper(n, k)
+        applegeese.art.line(mut c, x0, y0, x1, y1, w, pal.cream)
+        continue(k - 1u64)
+    }
+    // Soft feather scallops every couple of links so length reads clearly.
+    for i in 1u64..n {
+        if i % 2u64 == 0u64 {
+            let (x, y) = applegeese.scene.seg_px(m, i, bx, by, cell)
+            applegeese.art.disk(mut c, x, y - base_w * 0.16, base_w * 0.13, pal.cream_shade)
+        }
+    }
+    // Little feather tail tuft.
+    let last = n - 1u64
+    let (tx, ty) = applegeese.scene.seg_px(m, last, bx, by, cell)
+    let (px, py) = applegeese.scene.seg_px(m, if last > 0u64 { last - 1u64 } else { 0u64 }, bx, by, cell)
+    let vx = tx - px
+    let vy = ty - py
+    let len = std.num.max<f32>(1.0, std.f32.sqrt(vx * vx + vy * vy))
+    let ux = vx / len
+    let uy = vy / len
+    applegeese.art.line(mut c, tx, ty, tx + ux * cell * 0.32 - uy * cell * 0.14, ty + uy * cell * 0.32 + ux * cell * 0.14, cell * 0.16, pal.cream_shade)
+    applegeese.art.line(mut c, tx, ty, tx + ux * cell * 0.36, ty + uy * cell * 0.36, cell * 0.15, pal.cream)
+    c.set_alpha(1.0)
+}
+
+priv fn draw_particles(mut c: ui.canvas.Ctx, m: applegeese.scene.Model, bx: f32, by: f32, cell: f32, pal: applegeese.art.Palette) {
+    // Apple crunch burst.
+    if m.eat_flash_ms < 620.0 {
+        let age = m.eat_flash_ms / 620.0
+        let a = (1.0 - age) * 0.95
+        c.set_alpha(a)
+        let cx = bx + (m.eat_cell_x.to_f32() + 0.5) * cell
+        let cy = by + (m.eat_cell_y.to_f32() + 0.5) * cell
+        for k in 0u64..8u64 {
+            let ang = k.to_f32() * (applegeese.scene.TAU / 8.0) + 0.3
+            let dist = cell * (0.3 + age * 1.7)
+            applegeese.art.disk(mut c, cx + std.f32.cos(ang) * dist, cy + std.f32.sin(ang) * dist, std.num.max<f32>(0.6, cell * 0.1 * (1.0 - age)), if k % 2u64 == 0u64 { pal.apple } else { pal.orange })
+        }
+        applegeese.art.arc(mut c, cx, cy, cell * (0.3 + age * 1.3), 0.0, applegeese.scene.TAU - 0.02, cell * 0.07, pal.apple_shine)
+        c.set_alpha(1.0)
+    }
+
+    // Death feather flurry and impact burst.
+    if m.screen is .Dying || m.screen is .GameOver {
+        let age = std.num.clamp<f32>(m.phase_ms / applegeese.scene.DIE_MS, 0.0, 1.0)
+        let head = m.snake.body[0u64]
+        let hx = bx + (head.x.to_f32() + 0.5) * cell
+        let hy = by + (head.y.to_f32() + 0.5) * cell
+        let fade = if m.screen is .GameOver { 0.0 } else { 1.0 - age }
+        if fade > 0.01 {
+            c.set_alpha(fade)
+            for k in 0u64..12u64 {
+                let ang = k.to_f32() * (applegeese.scene.TAU / 12.0) + k.to_f32() * 0.7
+                let dist = cell * (0.2 + age * 2.4)
+                let fx = hx + std.f32.cos(ang) * dist
+                let fy = hy + std.f32.sin(ang) * dist + age * age * cell * 1.4
+                let spin = ang + age * 4.0
+                applegeese.art.line(mut c, fx - std.f32.cos(spin) * cell * 0.16, fy - std.f32.sin(spin) * cell * 0.16, fx + std.f32.cos(spin) * cell * 0.16, fy + std.f32.sin(spin) * cell * 0.16, cell * 0.14, pal.cream)
+            }
+            // Impact star at nose.
+            let d = m.snake.dir
+            let off_x = if d is .Right { cell * 0.5 } else if d is .Left { -cell * 0.5 } else { 0.0 }
+            let off_y = if d is .Down { cell * 0.5 } else if d is .Up { -cell * 0.5 } else { 0.0 }
+            let pop = 1.0 - age * 0.7
+            for j in 0u64..8u64 {
+                let a0 = j.to_f32() * (applegeese.scene.TAU / 8.0)
+                let r0 = cell * 0.28 * pop
+                let r1 = cell * 0.85 * pop
+                applegeese.art.line(mut c, hx + off_x + std.f32.cos(a0) * r0, hy + off_y + std.f32.sin(a0) * r0, hx + off_x + std.f32.cos(a0) * r1, hy + off_y + std.f32.sin(a0) * r1, cell * 0.09, if j % 2u64 == 0u64 { pal.apple } else { pal.orange })
+            }
+            c.set_alpha(1.0)
+        }
+    }
+}
+
+priv fn box_quad(mut v: ui.View<applegeese.scene.Msg>, key: str, x: f32, y: f32, bw: f32, bh: f32, bg: ui.Color, border_col: ui.Color, border_w: f32, radius: f32, alpha: f32) {
+    if alpha <= 0.01 { return }
+    let style = v.style(ui.Style {
+        bg: .Some(bg)
+        border: .Some(border_col)
+        border_w
+        radius
+        opacity: alpha
+        shadow_blur: 18.0
+        shadow_dy: 7.0
+        shadow_alpha: 0.14 * alpha
+    })
+    applegeese.scene.place(mut v, key, x, y, bw, bh, { mut inner =>
+        inner.rect("box", ui.Box { w: ui.Sizing.Fixed { pt: bw }, h: ui.Sizing.Fixed { pt: bh }, style })
+    })
+}
+
+priv fn home_scene_ui(m: applegeese.scene.Model, mut v: ui.View<applegeese.scene.Msg>, w: f32, h: f32, ground_y: f32, pal: applegeese.art.Palette) {
+    let scale = applegeese.scene.home_scale(w)
+    let title_size = std.num.clamp<f32>(w * 0.058, 32.0, 54.0)
+    let title_y = std.num.max<f32>(24.0, h * 0.045)
+    applegeese.scene.label_at(mut v, "title", 20.0, title_y, w - 40.0, 64.0, "AppleGeese", title_size, ui.FACE_BOLD, pal.text, ui.TextAlign.Center, 1.0)
+    applegeese.scene.label_at(mut v, "tagline", 20.0, title_y + 62.0, w - 40.0, 30.0, "Grow the longest neck in the orchard", 16.0, ui.FACE_MEDIUM, pal.muted, ui.TextAlign.Center, 1.0)
+
+    for i in 0u64..5u64 {
+        let (gx, gy) = applegeese.scene.home_goose(i, w, h)
+        let step = if w < 640.0 { (w * 0.62) / 4.0 } else { (std.num.min<f32>(w * 0.62, 700.0)) / 4.0 }
+        let hw = std.num.clamp<f32>(106.0 * scale, 50.0, step * 0.94)
+        let hh = std.num.max<f32>(76.0, 118.0 * scale)
+        applegeese.scene.goose_hit_button(mut v, i, gx - hw * 0.5, gy - hh * 0.55, hw, hh)
+    }
+
+    applegeese.scene.label_at(mut v, "home-best", 12.0, title_y + 92.0, w - 24.0, 24.0, "Personal best: ${m.best}", 13.0, ui.FACE_SEMIBOLD, pal.muted, ui.TextAlign.Center, 1.0)
+
+    let play_w = 208.0
+    let play_x = (w - play_w) * 0.5
+    let play_y = std.num.min<f32>(h - 126.0, ground_y + 76.0)
+    let bg_col = pal.apple
+    let hover_col = pal.apple_dark
+    applegeese.scene.button_at(mut v, "play", "Play", play_x, play_y, play_w, 52.0, bg_col, hover_col, ui.Color.srgb(255, 252, 244, 1.0), bg_col, 21.0, 1.0, Msg.Start)
+    let home_hint_txt = if w < 600.0 { "Tap a goose to play  ·  Swipe to steer" } else { "Click a goose  ·  Arrow keys / WASD  ·  Swipe on mobile" }
+    applegeese.scene.label_at(mut v, "home-hint", 12.0, play_y + 62.0, w - 24.0, 26.0, home_hint_txt, 13.0, ui.FACE_MEDIUM, pal.muted, ui.TextAlign.Center, 1.0)
+
+    let theme_label = if m.dark { "Day" } else { "Night" }
+    applegeese.scene.button_at(mut v, "theme", theme_label, w - 102.0, 20.0, 84.0, 38.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 13.0, 1.0, Msg.ToggleTheme)
+    let sound_label = if m.sound_on { "Sound on" } else { "Muted" }
+    applegeese.scene.button_at(mut v, "sound-home", sound_label, 18.0, h - 52.0, 100.0, 34.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 12.0, 1.0, Msg.ToggleSound)
+}
+
+priv fn hud_ui(m: applegeese.scene.Model, mut v: ui.View<applegeese.scene.Msg>, w: f32, h: f32, bx: f32, bw: f32, by: f32, bh: f32, alpha: f32, pal: applegeese.art.Palette) {
+    if alpha <= 0.02 { return }
+    let compact = w < 600.0
+    let left_x = std.num.max<f32>(16.0, bx)
+    let score_txt = "Score  ${m.snake.score}"
+    applegeese.scene.label_at(mut v, "score-val", left_x, 14.0, 190.0, 34.0, score_txt, if compact { 21.0 } else { 25.0 }, ui.FACE_BOLD, pal.text, ui.TextAlign.Left, alpha)
+    let best_val = std.num.max<u64>(m.best, m.snake.best)
+    applegeese.scene.label_at(mut v, "best-val", left_x, 46.0, 190.0, 24.0, "Best  ${best_val}", 13.0, ui.FACE_SEMIBOLD, pal.muted, ui.TextAlign.Left, alpha)
+
+    if compact {
+        applegeese.scene.button_at(mut v, "pause-sm", "Pause", w - 92.0, 20.0, 76.0, 38.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 13.0, alpha, Msg.TogglePause)
+    } else {
+        let end_x = std.num.max<f32>(w - 24.0, bx + bw)
+        let px = end_x - 96.0
+        applegeese.scene.button_at(mut v, "pause-btn", "Pause", px, 20.0, 96.0, 40.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 14.0, alpha, Msg.TogglePause)
+        let rx = px - 104.0
+        applegeese.scene.button_at(mut v, "restart-btn", "Restart", rx, 20.0, 96.0, 40.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 14.0, alpha, Msg.Restart)
+        let hx = rx - 112.0
+        applegeese.scene.button_at(mut v, "orchard-btn", "Orchard", hx, 20.0, 104.0, 40.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 14.0, alpha, Msg.GoHome)
+        let tx = hx - 86.0
+        let theme_label = if m.dark { "Day" } else { "Night" }
+        applegeese.scene.button_at(mut v, "game-theme", theme_label, tx, 20.0, 78.0, 40.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 13.0, alpha, Msg.ToggleTheme)
+    }
+
+    let hint_txt = if compact { "Swipe anywhere to steer" } else { "Arrows / WASD to steer  ·  Space to pause" }
+    let hint_w = std.num.min<f32>(w - 28.0, if compact { 230.0 } else { 360.0 })
+    let hint_y = std.num.min<f32>(h - 44.0, by + bh + 12.0)
+    applegeese.scene.box_quad(mut v, "hint-pill", (w - hint_w) * 0.5, hint_y, hint_w, 28.0, pal.btn_bg, pal.btn_border, 0.0, 14.0, alpha * 0.92)
+    applegeese.scene.label_at(mut v, "play-hint", (w - hint_w) * 0.5, hint_y, hint_w, 28.0, hint_txt, 12.0, ui.FACE_MEDIUM, pal.muted, ui.TextAlign.Center, alpha)
+}
+
+priv fn modal_card(mut v: ui.View<applegeese.scene.Msg>, key: str, w: f32, h: f32, cw: f32, ch: f32, pal: applegeese.art.Palette) -> (f32, f32) {
+    let dim_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(20, 26, 22, 0.42)) })
+    applegeese.scene.place(mut v, "dim", 0.0, 0.0, w, h, { mut inner =>
+        inner.rect("quad", ui.Box { w: ui.Sizing.Fixed { pt: w }, h: ui.Sizing.Fixed { pt: h }, style: dim_style })
+    })
+    let cx = (w - cw) * 0.5
+    let cy = (h - ch) * 0.5
+    applegeese.scene.box_quad(mut v, key, cx, cy, cw, ch, pal.panel, pal.cream_shade, 2.0, 26.0, 1.0)
+    (cx, cy)
+}
+
+/// Draws the whole game view. Pure function of `m` and current viewport size.
+pub fn draw(m: applegeese.scene.Model, mut v: ui.View<applegeese.scene.Msg>) {
+    v.key(.Up, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Up))
+    v.key(.Down, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Down))
+    v.key(.Left, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Left))
+    v.key(.Right, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Right))
+    v.key(.Char { ch: 'w' }, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Up))
+    v.key(.Char { ch: 'W' }, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Up))
+    v.key(.Char { ch: 's' }, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Down))
+    v.key(.Char { ch: 'S' }, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Down))
+    v.key(.Char { ch: 'a' }, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Left))
+    v.key(.Char { ch: 'A' }, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Left))
+    v.key(.Char { ch: 'd' }, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Right))
+    v.key(.Char { ch: 'D' }, ui.Mods {}, Msg.Turn(applegeese.rules.Dir.Right))
+    v.key(.Char { ch: 'm' }, ui.Mods {}, Msg.ToggleSound)
+    v.key(.Char { ch: 'M' }, ui.Mods {}, Msg.ToggleSound)
+    v.key(.Space, ui.Mods {}, Msg.TogglePause)
+    v.key(.Escape, ui.Mods {}, Msg.TogglePause)
+    v.key(.Enter, ui.Mods {}, Msg.Primary)
+
+    let w = v.width()
+    let h = v.height()
+    let pal = applegeese.art.palette(m.dark)
+    let ground_y = applegeese.scene.home_ground(h)
+    let (bx0, by0, cell, bw, bh) = applegeese.scene.board_geom(w, h)
+
+    let shake_t = if m.screen is .Dying { std.num.clamp<f32>(1.0 - m.phase_ms / applegeese.scene.DIE_MS, 0.0, 1.0) } else { 0.0 }
+    let shake_x = if m.reduced { 0.0 } else { std.f32.sin(m.clock_s * 95.0) * 8.0 * shake_t }
+    let shake_y = if m.reduced { 0.0 } else { std.f32.cos(m.clock_s * 83.0) * 5.0 * shake_t }
+    let bx = bx0 + shake_x
+    let by = by0 + shake_y
+
+    let limit = if m.reduced { 240.0 } else { applegeese.scene.ENTER_MS }
+    let board_alpha = if m.screen is .Home { 0.0 } else if m.screen is .Entering { applegeese.scene.ease((m.phase_ms - 180.0) / (limit * 0.6)) } else { 1.0 }
+    let hud_alpha = if m.screen is .Playing || m.screen is .Dying || m.screen is .Paused || m.screen is .GameOver {
+        1.0
+    } else if m.screen is .Entering {
+        applegeese.scene.ease((m.phase_ms - limit * 0.55) / (limit * 0.4))
+    } else { 0.0 }
+    let snake_alpha = if m.screen is .Home { 0.0 } else if m.screen is .Entering { applegeese.scene.ease((m.phase_ms - limit * 0.42) / (limit * 0.45)) } else { 1.0 }
+
+    let root_style = v.style(ui.Style {
+        bg: .Some(pal.sky_top)
+        gradient: .Some(ui.Gradient { from: pal.sky_top, to: pal.sky_bottom, vertical: true })
+    })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, align: .Start, style: root_style }, { mut rv =>
+        rv.canvas("orchard", ui.Size { w, h }, { (mut c, _t) -> () =>
+            applegeese.art.draw_orchard_bg(mut c, w, h, ground_y, m.clock_s, m.reduced, pal)
+        })
+
+        // Board backing panel.
+        applegeese.scene.box_quad(mut rv, "board-panel", bx - 10.0, by - 10.0, bw + 20.0, bh + 20.0, pal.board_a, pal.cream_shade, 3.0, 18.0, board_alpha)
+
+        rv.canvas("board-checker", ui.Size { w, h }, { (mut c, _t) -> () =>
+            applegeese.art.draw_board(mut c, bx, by, bw, bh, applegeese.scene.COLS, applegeese.scene.ROWS, board_alpha, pal)
+        })
+
+        // Game apples, snake and particles.
+        rv.canvas("snake", ui.Size { w, h }, { (mut c, _t) -> () =>
+            if m.screen is .Home { return }
+            c.set_alpha(board_alpha)
+            // Apple pickup.
+            let ap = m.snake.apple
+            let ax = bx + (ap.x.to_f32() + 0.5) * cell
+            let bob = if m.reduced { 0.0 } else { std.f32.sin(m.clock_s * 4.5) * 2.0 }
+            let ay = by + (ap.y.to_f32() + 0.5) * cell + bob
+            applegeese.art.draw_apple(mut c, ax, ay, cell * 0.36, pal)
+            applegeese.art.sparkle(mut c, ax + cell * 0.36, ay - cell * 0.4, cell * 0.1, pal.cream)
+            c.set_alpha(1.0)
+
+            applegeese.scene.draw_neck_chain(mut c, m, bx, by, cell, snake_alpha, pal)
+
+            if snake_alpha > 0.01 {
+                c.set_alpha(snake_alpha)
+                let (hx0, hy0) = applegeese.scene.seg_px(m, 0u64, bx, by, cell)
+                let blink = m.screen is .Dying || (!m.reduced && ((m.clock_s * 1.1) % 5.0) < 0.12)
+                let chew = std.num.max<f32>(0.0, 1.0 - m.eat_flash_ms / 220.0)
+                applegeese.art.draw_snake_head(mut c, hx0, hy0, cell * 0.45, m.head_angle, chew, blink, pal)
+                c.set_alpha(1.0)
+                applegeese.scene.draw_particles(mut c, m, bx, by, cell, pal)
+            }
+        })
+
+        // Home flock and transition morph.
+        if m.screen is .Home || m.screen is .Entering {
+            rv.canvas("home-geese", ui.Size { w, h }, { (mut c, _t) -> () =>
+                let home_s = applegeese.scene.home_scale(w)
+                if m.screen is .Home {
+                    let home_fade = applegeese.scene.ease(m.phase_ms / 380.0)
+                    c.set_alpha(home_fade)
+                    // Featured floating apple that bobs above the flock.
+                    let ax = w * 0.5
+                    let ay = ground_y - 128.0 + if m.reduced { 0.0 } else { std.f32.sin(m.clock_s * 2.4) * 7.0 }
+                    c.set_alpha(0.16)
+                    applegeese.art.disk(mut c, ax, ay + 6.0, 42.0, pal.apple)
+                    c.set_alpha(1.0)
+                    applegeese.art.draw_apple(mut c, ax, ay, 30.0 * home_s, pal)
+                    applegeese.art.sparkle(mut c, ax - 38.0 * home_s, ay - 30.0 * home_s, 7.0, pal.apple)
+                    applegeese.art.sparkle(mut c, ax + 44.0 * home_s, ay - 12.0 * home_s, 5.0, pal.orange)
+
+                    for i in 0u64..5u64 {
+                        let (gx, gy) = applegeese.scene.home_goose(i, w, h)
+                        let dx = m.pointer_x - gx
+                        let dy = m.pointer_y - (gy - 14.0 * home_s)
+                        let dist = std.f32.sqrt(dx * dx + dy * dy)
+                        let near = applegeese.scene.clamp01(1.0 - dist / 120.0)
+                        let bob = if m.reduced { 0.0 } else { std.f32.sin(m.clock_s * 2.6 + i.to_f32() * 1.3) * 3.0 }
+                        let peck = if m.reduced { 0.0 } else { std.num.max<f32>(0.0, std.f32.sin(m.clock_s * 0.85 + i.to_f32() * 2.1)) }
+                        let stretch = near * 0.55 + if i == m.picked { 0.12 } else { 0.0 } - peck * peck * 0.18
+                        let wing = if m.reduced { near * 0.4 } else { near * (0.45 + 0.55 * std.f32.sin(m.clock_s * 14.0)) }
+                        let tilt = std.num.clamp<f32>(dx / 520.0, -0.12, 0.12)
+                        let blink = !m.reduced && (((m.clock_s + i.to_f32() * 0.77) % 4.3) < 0.14)
+                        // Ground shadow and selection ring.
+                        c.set_alpha(0.22)
+                        applegeese.art.disk(mut c, gx + 2.0, gy + 40.0 * home_s, 34.0 * home_s, pal.grass_dark)
+                        c.set_alpha(1.0)
+                        if i == m.picked {
+                            c.set_alpha(0.85)
+                            applegeese.art.arc(mut c, gx, gy + 41.0 * home_s, 28.0 * home_s, 0.0, applegeese.scene.TAU - 0.02, 3.0, pal.orange)
+                            c.set_alpha(1.0)
+                        }
+                        applegeese.art.draw_goose(mut c, gx, gy + bob - near * 4.0, home_s, tilt, stretch, wing, blink, pal)
+                    }
+                } else {
+                    // Entering: four geese fly into the snake's starting links; the fifth flies away.
+                    let lift_off = applegeese.scene.ease(m.phase_ms / (limit * 0.62))
+                    let away_src = applegeese.scene.source_for(m.picked, 4u64)
+                    let (ox, oy) = applegeese.scene.home_goose(away_src, w, h)
+                    c.set_alpha(std.num.clamp<f32>(1.0 - lift_off * 1.3, 0.0, 1.0))
+                    applegeese.art.draw_goose(mut c, ox - lift_off * 150.0, oy - lift_off * 300.0, home_s * (1.0 - lift_off * 0.25), -lift_off * 0.4, lift_off * 0.4, std.f32.sin(m.clock_s * 30.0), false, pal)
+                    c.set_alpha(1.0)
+
+                    for slot in 0u64..4u64 {
+                        let src = applegeese.scene.source_for(m.picked, slot)
+                        let (hx, hy) = applegeese.scene.home_goose(src, w, h)
+                        let (tx, ty) = applegeese.scene.seg_px(m, slot, bx0, by0, cell)
+                        let u = applegeese.scene.ease((m.phase_ms - slot.to_f32() * 48.0) / (limit * 0.72))
+                        let x = applegeese.scene.lerp(hx, tx, u)
+                        let arc_h = if m.reduced { 0.0 } else { std.f32.sin(u * applegeese.scene.PI) * (42.0 + slot.to_f32() * 10.0) }
+                        let y = applegeese.scene.lerp(hy, ty, u) - arc_h
+                        let sc = applegeese.scene.lerp(home_s, cell / 60.0, u)
+                        let fade = 1.0 - applegeese.scene.ease((u - 0.48) / 0.44)
+                        if fade > 0.01 {
+                            c.set_alpha(fade)
+                            applegeese.art.draw_goose(mut c, x, y, sc, u * 0.15, 0.35 * (1.0 - u), std.f32.sin(m.clock_s * 22.0 + slot.to_f32()), false, pal)
+                            c.set_alpha(1.0)
+                        }
+                    }
+                }
+            })
+        }
+
+        if m.screen is .Home {
+            applegeese.scene.home_scene_ui(m, mut rv, w, h, ground_y, pal)
+        }
+
+        if !(m.screen is .Home) && !(m.screen is .Paused) {
+            applegeese.scene.hud_ui(m, mut rv, w, h, bx0, bw, by0, bh, hud_alpha, pal)
+        }
+
+        if m.screen is .Paused {
+            let cw = std.num.min<f32>(360.0, w - 36.0)
+            let ch = 344.0
+            let (cx, cy) = applegeese.scene.modal_card(mut rv, "pause-card", w, h, cw, ch, pal)
+            applegeese.scene.label_at(mut rv, "p-title", cx, cy + 24.0, cw, 46.0, "Paused", 32.0, ui.FACE_BOLD, pal.text, ui.TextAlign.Center, 1.0)
+            applegeese.scene.label_at(mut rv, "p-sub", cx, cy + 74.0, cw, 28.0, "Your goose is catching its breath.", 14.0, ui.FACE_MEDIUM, pal.muted, ui.TextAlign.Center, 1.0)
+            let bw_btn = cw - 64.0
+            applegeese.scene.button_at(mut rv, "p-resume", "Keep going", cx + 32.0, cy + 118.0, bw_btn, 48.0, pal.apple, pal.apple_dark, ui.Color.srgb(255, 252, 244, 1.0), pal.apple, 17.0, 1.0, Msg.Primary)
+            applegeese.scene.button_at(mut rv, "p-restart", "Restart", cx + 32.0, cy + 176.0, bw_btn, 46.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 15.0, 1.0, Msg.Restart)
+            applegeese.scene.button_at(mut rv, "p-home", "Back to orchard", cx + 32.0, cy + 232.0, bw_btn, 46.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 15.0, 1.0, Msg.GoHome)
+            let tl = if m.dark { "Night" } else { "Day" }
+            let sl = if m.sound_on { "Sound on" } else { "Muted" }
+            let half_w = (bw_btn - 10.0) * 0.5
+            applegeese.scene.button_at(mut rv, "p-sound", sl, cx + 32.0, cy + 290.0, half_w, 38.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 13.0, 1.0, Msg.ToggleSound)
+            applegeese.scene.button_at(mut rv, "p-theme", tl, cx + 32.0 + half_w + 10.0, cy + 290.0, half_w, 38.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 13.0, 1.0, Msg.ToggleTheme)
+        }
+
+        if m.screen is .GameOver {
+            let cw = std.num.min<f32>(380.0, w - 36.0)
+            let ch = 396.0
+            let (cx, cy) = applegeese.scene.modal_card(mut rv, "over-card", w, h, cw, ch, pal)
+            let headline = match m.death_cause {
+                applegeese.rules.Over.Wall => "Fence bonk!"
+                applegeese.rules.Over.SelfHit => "Neck tangle!"
+                _ => "Orchard run over"
+            }
+            applegeese.scene.label_at(mut rv, "o-title", cx, cy + 22.0, cw, 44.0, headline, 30.0, ui.FACE_BOLD, pal.text, ui.TextAlign.Center, 1.0)
+            applegeese.scene.label_at(mut rv, "o-score", cx, cy + 74.0, cw, 78.0, "${m.snake.score}", 62.0, ui.FACE_BOLD, pal.apple, ui.TextAlign.Center, 1.0)
+            applegeese.scene.label_at(mut rv, "o-label", cx, cy + 154.0, cw, 26.0, "apples eaten", 14.0, ui.FACE_MEDIUM, pal.muted, ui.TextAlign.Center, 1.0)
+            let best_txt = if m.new_best { "New personal best!" } else { "Best  ${m.best}" }
+            let best_col = if m.new_best { pal.orange_dark } else { pal.text }
+            applegeese.scene.label_at(mut rv, "o-best", cx, cy + 186.0, cw, 32.0, best_txt, 18.0, ui.FACE_BOLD, best_col, ui.TextAlign.Center, 1.0)
+            let bw_btn = cw - 64.0
+            applegeese.scene.button_at(mut rv, "o-again", "Play again", cx + 32.0, cy + 232.0, bw_btn, 50.0, pal.apple, pal.apple_dark, ui.Color.srgb(255, 252, 244, 1.0), pal.apple, 18.0, 1.0, Msg.Restart)
+            applegeese.scene.button_at(mut rv, "o-home", "Back to orchard", cx + 32.0, cy + 294.0, bw_btn, 46.0, pal.btn_bg, pal.btn_hover, pal.text, pal.btn_border, 15.0, 1.0, Msg.GoHome)
+            applegeese.scene.label_at(mut rv, "o-enter", cx, cy + 352.0, cw, 24.0, "Press Enter to play again", 12.0, ui.FACE_MEDIUM, pal.muted, ui.TextAlign.Center, 1.0)
+        }
+    })
+
+    v.on_input({ (move e) -> ui.Reply<applegeese.scene.Msg> =>
+        match e.kind {
+            ui.InputKind.Down { .. } => {
+                if m.screen is .Playing { .Send(Msg.SwipeStart { x: e.x, y: e.y }) } else { .Pass }
+            }
+            ui.InputKind.Move => {
+                if m.swipe_on {
+                    .Send(Msg.SwipeMove { x: e.x, y: e.y })
+                } else if m.screen is .Home {
+                    .Send(Msg.Pointer { x: e.x, y: e.y })
+                } else { .Pass }
+            }
+            ui.InputKind.Up { .. } => {
+                if m.swipe_on { .Send(Msg.SwipeEnd { x: e.x, y: e.y }) } else { .Pass }
+            }
+            ui.InputKind.Cancel => {
+                if m.screen is .Playing { .Send(Msg.Blur) } else { .Pass }
+            }
+            ui.InputKind.Blur => {
+                if m.screen is .Playing { .Send(Msg.Blur) } else { .Pass }
+            }
+            _ => .Pass
+        }
+    })
+}

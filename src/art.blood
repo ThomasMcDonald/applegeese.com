@@ -1,0 +1,383 @@
+/// Storybook vector illustration helpers drawn entirely with Blood canvas primitives.
+namespace applegeese.art
+
+pub struct Palette {
+    pub is_dark: bool
+    pub sky_top: ui.Color
+    pub sky_bottom: ui.Color
+    pub hill_far: ui.Color
+    pub hill_near: ui.Color
+    pub grass: ui.Color
+    pub grass_dark: ui.Color
+    pub ink: ui.Color
+    pub cream: ui.Color
+    pub cream_shade: ui.Color
+    pub orange: ui.Color
+    pub orange_dark: ui.Color
+    pub apple: ui.Color
+    pub apple_dark: ui.Color
+    pub apple_shine: ui.Color
+    pub leaf: ui.Color
+    pub leaf_light: ui.Color
+    pub trunk: ui.Color
+    pub trunk_dark: ui.Color
+    pub blush: ui.Color
+    pub board_a: ui.Color
+    pub board_b: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub panel: ui.Color
+    pub btn_bg: ui.Color
+    pub btn_hover: ui.Color
+    pub btn_border: ui.Color
+}
+
+pub fn palette(dark: bool) -> applegeese.art.Palette {
+    if dark {
+        return applegeese.art.Palette {
+            is_dark: true
+            sky_top: ui.Color.srgb(20, 27, 46, 1.0)
+            sky_bottom: ui.Color.srgb(34, 52, 70, 1.0)
+            hill_far: ui.Color.srgb(29, 60, 64, 1.0)
+            hill_near: ui.Color.srgb(35, 74, 62, 1.0)
+            grass: ui.Color.srgb(44, 88, 68, 1.0)
+            grass_dark: ui.Color.srgb(34, 72, 56, 1.0)
+            ink: ui.Color.srgb(18, 22, 34, 1.0)
+            cream: ui.Color.srgb(246, 243, 232, 1.0)
+            cream_shade: ui.Color.srgb(213, 217, 218, 1.0)
+            orange: ui.Color.srgb(245, 158, 45, 1.0)
+            orange_dark: ui.Color.srgb(206, 112, 28, 1.0)
+            apple: ui.Color.srgb(232, 68, 66, 1.0)
+            apple_dark: ui.Color.srgb(184, 42, 52, 1.0)
+            apple_shine: ui.Color.srgb(255, 168, 150, 1.0)
+            leaf: ui.Color.srgb(76, 158, 98, 1.0)
+            leaf_light: ui.Color.srgb(110, 190, 120, 1.0)
+            trunk: ui.Color.srgb(112, 78, 58, 1.0)
+            trunk_dark: ui.Color.srgb(66, 47, 40, 1.0)
+            blush: ui.Color.srgb(238, 138, 136, 1.0)
+            board_a: ui.Color.srgb(42, 88, 70, 1.0)
+            board_b: ui.Color.srgb(48, 98, 77, 1.0)
+            text: ui.Color.srgb(248, 240, 222, 1.0)
+            muted: ui.Color.srgb(185, 201, 188, 1.0)
+            panel: ui.Color.srgb(29, 43, 58, 0.94)
+            btn_bg: ui.Color.srgb(30, 45, 62, 1.0)
+            btn_hover: ui.Color.srgb(48, 68, 88, 1.0)
+            btn_border: ui.Color.srgb(64, 90, 112, 1.0)
+        }
+    }
+    applegeese.art.Palette {
+        is_dark: false
+        sky_top: ui.Color.srgb(255, 247, 229, 1.0)
+        sky_bottom: ui.Color.srgb(247, 236, 206, 1.0)
+        hill_far: ui.Color.srgb(206, 229, 175, 1.0)
+        hill_near: ui.Color.srgb(176, 213, 139, 1.0)
+        grass: ui.Color.srgb(151, 198, 116, 1.0)
+        grass_dark: ui.Color.srgb(125, 178, 99, 1.0)
+        ink: ui.Color.srgb(58, 45, 37, 1.0)
+        cream: ui.Color.srgb(255, 252, 244, 1.0)
+        cream_shade: ui.Color.srgb(238, 229, 210, 1.0)
+        orange: ui.Color.srgb(245, 158, 45, 1.0)
+        orange_dark: ui.Color.srgb(206, 112, 28, 1.0)
+        apple: ui.Color.srgb(232, 64, 62, 1.0)
+        apple_dark: ui.Color.srgb(193, 43, 48, 1.0)
+        apple_shine: ui.Color.srgb(255, 160, 145, 1.0)
+        leaf: ui.Color.srgb(74, 150, 76, 1.0)
+        leaf_light: ui.Color.srgb(118, 188, 104, 1.0)
+        trunk: ui.Color.srgb(138, 90, 59, 1.0)
+        trunk_dark: ui.Color.srgb(91, 59, 40, 1.0)
+        blush: ui.Color.srgb(247, 158, 148, 1.0)
+        board_a: ui.Color.srgb(224, 239, 205, 1.0)
+        board_b: ui.Color.srgb(212, 232, 191, 1.0)
+        text: ui.Color.srgb(48, 68, 46, 1.0)
+        muted: ui.Color.srgb(93, 118, 88, 1.0)
+        panel: ui.Color.srgb(255, 250, 237, 0.95)
+        btn_bg: ui.Color.srgb(255, 252, 244, 1.0)
+        btn_hover: ui.Color.srgb(244, 233, 210, 1.0)
+        btn_border: ui.Color.srgb(224, 214, 192, 1.0)
+    }
+}
+
+pub fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+pub fn st(width: f32, ink: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
+}
+
+pub fn butt_st(width: f32, ink: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink }
+}
+
+pub fn line(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, ink: ui.Color) {
+    c.line(pt(x0, y0), pt(x1, y1), st(w, ink))
+}
+
+pub fn rect_line(mut c: ui.canvas.Ctx, x0: f32, cy: f32, x1: f32, h: f32, ink: ui.Color) {
+    c.line(pt(x0, cy), pt(x1, cy), butt_st(h, ink))
+}
+
+pub fn disk(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, ink: ui.Color) {
+    if !(r > 0.01) { return }
+    c.arc(pt(cx, cy), r * 0.5, 0.0, 6.283185, st(r, ink))
+}
+
+pub fn arc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, w: f32, ink: ui.Color) {
+    if !(r > 0.01) || !(w > 0.01) { return }
+    c.arc(pt(cx, cy), r, a0, a1, st(w, ink))
+}
+
+pub fn quad(mut c: ui.canvas.Ctx, x0: f32, y0: f32, qx: f32, qy: f32, x1: f32, y1: f32, w: f32, ink: ui.Color) {
+    c.quad_bezier(pt(x0, y0), pt(qx, qy), pt(x1, y1), st(w, ink))
+}
+
+pub fn lpt(ox: f32, oy: f32, lx: f32, ly: f32, angle: f32, scale: f32) -> ui.canvas.Pt {
+    let x = lx * scale
+    let y = ly * scale
+    let cs = std.f32.cos(angle)
+    let sn = std.f32.sin(angle)
+    pt(ox + x * cs - y * sn, oy + x * sn + y * cs)
+}
+
+priv fn lline(mut c: ui.canvas.Ctx, ox: f32, oy: f32, x0: f32, y0: f32, x1: f32, y1: f32, angle: f32, scale: f32, w: f32, ink: ui.Color) {
+    let a = lpt(ox, oy, x0, y0, angle, scale)
+    let b = lpt(ox, oy, x1, y1, angle, scale)
+    line(mut c, a.x, a.y, b.x, b.y, w * scale, ink)
+}
+
+priv fn lquad(mut c: ui.canvas.Ctx, ox: f32, oy: f32, x0: f32, y0: f32, qx: f32, qy: f32, x1: f32, y1: f32, angle: f32, scale: f32, w: f32, ink: ui.Color) {
+    let a = lpt(ox, oy, x0, y0, angle, scale)
+    let q = lpt(ox, oy, qx, qy, angle, scale)
+    let b = lpt(ox, oy, x1, y1, angle, scale)
+    quad(mut c, a.x, a.y, q.x, q.y, b.x, b.y, w * scale, ink)
+}
+
+priv fn ldisk(mut c: ui.canvas.Ctx, ox: f32, oy: f32, x: f32, y: f32, r: f32, angle: f32, scale: f32, ink: ui.Color) {
+    let p = lpt(ox, oy, x, y, angle, scale)
+    disk(mut c, p.x, p.y, r * scale, ink)
+}
+
+/// Draws a plump, storybook apple with stem, leaf, outline and shine.
+pub fn draw_apple(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, pal: applegeese.art.Palette) {
+    if !(r > 1.0) { return }
+    // Stem and leaf first so lobes overlap their base.
+    quad(mut c, x, y - r * 0.5, x + r * 0.02, y - r * 0.9, x + r * 0.12, y - r * 1.1, r * 0.22, pal.ink)
+    quad(mut c, x, y - r * 0.5, x + r * 0.02, y - r * 0.9, x + r * 0.12, y - r * 1.1, r * 0.13, pal.trunk)
+    quad(mut c, x + r * 0.04, y - r * 0.88, x + r * 0.62, y - r * 1.38, x + r * 0.82, y - r * 0.86, r * 0.42, pal.ink)
+    quad(mut c, x + r * 0.06, y - r * 0.88, x + r * 0.6, y - r * 1.34, x + r * 0.78, y - r * 0.87, r * 0.28, pal.leaf)
+
+    // Outline lobes.
+    let o = r * 0.66
+    disk(mut c, x - r * 0.28, y - r * 0.06, o, pal.ink)
+    disk(mut c, x + r * 0.28, y - r * 0.06, o, pal.ink)
+    disk(mut c, x, y + r * 0.22, r * 0.6, pal.ink)
+    // Fill lobes.
+    let f = r * 0.56
+    disk(mut c, x - r * 0.27, y - r * 0.05, f, pal.apple)
+    disk(mut c, x + r * 0.27, y - r * 0.05, f, pal.apple)
+    disk(mut c, x, y + r * 0.2, r * 0.5, pal.apple)
+    // Bottom-right depth and upper-left shine.
+    arc(mut c, x + r * 0.05, y - r * 0.02, r * 0.42, 0.05, 1.65, r * 0.15, pal.apple_dark)
+    arc(mut c, x - r * 0.18, y - r * 0.02, r * 0.33, -2.65, -1.85, r * 0.13, pal.apple_shine)
+}
+
+/// A cheerful standing/side-profile goose around `(x, y)` (body anchor).
+pub fn draw_goose(mut c: ui.canvas.Ctx, x: f32, y: f32, scale: f32, tilt: f32, stretch: f32, wing: f32, blink: bool, pal: applegeese.art.Palette) {
+    if !(scale > 0.05) { return }
+    // Little webbed feet.
+    lline(mut c, x, y, -10.0, 26.0, -12.0, 40.0, tilt, scale, 4.6, pal.orange)
+    lline(mut c, x, y, 8.0, 26.0, 10.0, 40.0, tilt, scale, 4.6, pal.orange)
+    lline(mut c, x, y, -12.0, 40.0, -18.0, 43.0, tilt, scale, 4.0, pal.orange)
+    lline(mut c, x, y, 10.0, 40.0, 16.0, 43.0, tilt, scale, 4.0, pal.orange)
+
+    // Tail tip behind body.
+    lquad(mut c, x, y, -18.0, 14.0, -31.0, 8.0, -34.0, 2.0, tilt, scale, 12.0, pal.ink)
+    lquad(mut c, x, y, -18.0, 14.0, -31.0, 8.0, -34.0, 2.0, tilt, scale, 7.5, pal.cream)
+
+    // Neck outline then fill (S curve stretches upward when curious).
+    let ny = -8.0 - stretch * 18.0
+    let hy = -36.0 - stretch * 22.0
+    lquad(mut c, x, y, 13.0, 12.0, 25.0, ny, 26.0 - stretch * 3.0, hy, tilt, scale, 22.0, pal.ink)
+    lquad(mut c, x, y, 13.0, 12.0, 25.0, ny, 26.0 - stretch * 3.0, hy, tilt, scale, 16.5, pal.cream)
+
+    // Plump body capsule with warm shading underneath.
+    lline(mut c, x, y, -15.0, 17.0, 11.0, 14.0, tilt, scale, 40.0, pal.ink)
+    lline(mut c, x, y, -15.0, 17.0, 11.0, 14.0, tilt, scale, 34.0, pal.cream)
+    lquad(mut c, x, y, -16.0, 25.0, -1.0, 30.0, 13.0, 23.0, tilt, scale, 5.0, pal.cream_shade)
+
+    // Wing (lifts with `wing`).
+    let lift = wing * 13.0
+    lquad(mut c, x, y, -5.0, 7.0, 12.0, 17.0 - lift, -11.0, 24.0 - lift * 0.6, tilt, scale, 17.0, pal.ink)
+    lquad(mut c, x, y, -5.0, 7.0, 12.0, 17.0 - lift, -11.0, 24.0 - lift * 0.6, tilt, scale, 12.0, pal.cream_shade)
+    lquad(mut c, x, y, -3.0, 8.0, 9.0, 15.0 - lift, -8.0, 20.0 - lift * 0.5, tilt, scale, 7.0, pal.cream)
+
+    // Head, bill, cheek, eye.
+    ldisk(mut c, x, y, 27.0 - stretch * 3.0, hy - 2.0, 15.5, tilt, scale, pal.ink)
+    ldisk(mut c, x, y, 27.0 - stretch * 3.0, hy - 2.0, 12.4, tilt, scale, pal.cream)
+    lline(mut c, x, y, 38.0 - stretch * 3.0, hy - 1.0, 52.0 - stretch * 3.0, hy + 3.0, tilt, scale, 10.0, pal.ink)
+    lline(mut c, x, y, 38.0 - stretch * 3.0, hy - 1.0, 51.0 - stretch * 3.0, hy + 3.0, tilt, scale, 7.0, pal.orange)
+    ldisk(mut c, x, y, 28.0 - stretch * 3.0, hy + 5.0, 3.8, tilt, scale, pal.blush)
+    if blink {
+        lline(mut c, x, y, 30.0 - stretch * 3.0, hy - 4.0, 34.5 - stretch * 3.0, hy - 4.0, tilt, scale, 2.6, pal.ink)
+    } else {
+        ldisk(mut c, x, y, 32.0 - stretch * 3.0, hy - 4.0, 3.3, tilt, scale, pal.ink)
+        ldisk(mut c, x, y, 33.0 - stretch * 3.0, hy - 5.0, 1.15, tilt, scale, pal.cream)
+    }
+}
+
+/// A goose head oriented along `angle` (+x is forward) for the snake's leading segment.
+pub fn draw_snake_head(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, angle: f32, stretch: f32, blink: bool, pal: applegeese.art.Palette) {
+    // Neck collar blending into the trailing body.
+    lline(mut c, x, y, -r * 1.3, 0.0, -r * 0.2, 0.0, angle, 1.0, r * 1.9, pal.ink)
+    lline(mut c, x, y, -r * 1.3, 0.0, -r * 0.2, 0.0, angle, 1.0, r * 1.45, pal.cream)
+    // Little crest feather on top-back.
+    lquad(mut c, x, y, -r * 0.35, -r * 0.75, -r * 0.85, -r * 1.25, -r * 1.2, -r * 1.05, angle, 1.0, r * 0.34, pal.ink)
+    lquad(mut c, x, y, -r * 0.35, -r * 0.75, -r * 0.85, -r * 1.25, -r * 1.2, -r * 1.05, angle, 1.0, r * 0.2, pal.cream)
+
+    // Head circle + bill.
+    let head_x = r * 0.12 + stretch * r * 0.18
+    ldisk(mut c, x, y, head_x, 0.0, r * 0.96, angle, 1.0, pal.ink)
+    ldisk(mut c, x, y, head_x, 0.0, r * 0.8, angle, 1.0, pal.cream)
+    let bx0 = head_x + r * 0.55
+    let bx1 = head_x + r * 1.55 + stretch * r * 0.2
+    lline(mut c, x, y, bx0, r * 0.04, bx1, r * 0.09, angle, 1.0, r * 0.68, pal.ink)
+    lline(mut c, x, y, bx0, r * 0.04, bx1 - r * 0.06, r * 0.09, angle, 1.0, r * 0.48, pal.orange)
+
+    // Eye + cheek (eyes sit on either side of a 3/4 front-ish turn as angle changes).
+    ldisk(mut c, x, y, head_x + r * 0.18, -r * 0.28, r * 0.25, angle, 1.0, pal.blush)
+    if blink {
+        lline(mut c, x, y, head_x + r * 0.12, -r * 0.34, head_x + r * 0.46, -r * 0.34, angle, 1.0, r * 0.12, pal.ink)
+    } else {
+        ldisk(mut c, x, y, head_x + r * 0.3, -r * 0.32, r * 0.17, angle, 1.0, pal.ink)
+        ldisk(mut c, x, y, head_x + r * 0.36, -r * 0.38, r * 0.06, angle, 1.0, pal.cream)
+    }
+}
+
+/// Four-point twinkle star.
+pub fn sparkle(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, ink: ui.Color) {
+    if !(r > 0.5) { return }
+    line(mut c, x - r, y, x + r, y, r * 0.28, ink)
+    line(mut c, x, y - r, x, y + r, r * 0.28, ink)
+}
+
+/// Orchard backdrop for the home screen. Ground sits near `ground_y`.
+pub fn draw_orchard_bg(mut c: ui.canvas.Ctx, w: f32, h: f32, ground_y: f32, t_sec: f32, reduced: bool, pal: applegeese.art.Palette) {
+    // Soft clouds or moon in the sky.
+    if pal.is_dark {
+        let mx = w * 0.82
+        let my = h * 0.16
+        c.set_alpha(0.12)
+        disk(mut c, mx, my, 72.0, pal.apple_shine)
+        c.set_alpha(0.22)
+        disk(mut c, mx, my, 50.0, pal.apple_shine)
+        c.set_alpha(1.0)
+        disk(mut c, mx, my, 34.0, ui.Color.srgb(255, 236, 186, 1.0))
+        let twinkle = if reduced { 0.7 } else { 0.45 + 0.4 * std.f32.sin(t_sec * 1.7) }
+        c.set_alpha(twinkle)
+        disk(mut c, w * 0.22, h * 0.14, 2.6, pal.cream)
+        disk(mut c, w * 0.38, h * 0.09, 2.0, pal.cream)
+        disk(mut c, w * 0.63, h * 0.2, 2.4, pal.cream)
+        disk(mut c, w * 0.91, h * 0.33, 2.0, pal.cream)
+        disk(mut c, w * 0.1, h * 0.28, 2.2, pal.cream)
+        c.set_alpha(1.0)
+    } else {
+        c.set_alpha(0.82)
+        disk(mut c, w * 0.56, h * 0.15, 24.0, pal.cream)
+        disk(mut c, w * 0.6, h * 0.13, 32.0, pal.cream)
+        disk(mut c, w * 0.65, h * 0.15, 23.0, pal.cream)
+        disk(mut c, w * 0.85, h * 0.24, 20.0, pal.cream)
+        disk(mut c, w * 0.885, h * 0.22, 27.0, pal.cream)
+        disk(mut c, w * 0.92, h * 0.24, 19.0, pal.cream)
+        c.set_alpha(1.0)
+    }
+
+    // Rolling hills made from huge overlapping circles (only the domes peek above ground).
+    disk(mut c, w * 0.22, ground_y + 320.0, 410.0, pal.hill_far)
+    disk(mut c, w * 0.64, ground_y + 350.0, 440.0, pal.hill_far)
+    disk(mut c, w * 0.96, ground_y + 300.0, 370.0, pal.hill_far)
+    disk(mut c, w * 0.12, ground_y + 380.0, 420.0, pal.hill_near)
+    disk(mut c, w * 0.55, ground_y + 400.0, 450.0, pal.hill_near)
+    disk(mut c, w * 0.95, ground_y + 360.0, 410.0, pal.hill_near)
+    // Meadow floor.
+    disk(mut c, w * 0.5, ground_y + h * 1.05, h * 1.15, pal.grass)
+
+    // Fence rails and posts behind the flock.
+    let fy = ground_y - 26.0
+    c.set_alpha(0.6)
+    line(mut c, 0.0, fy, w, fy - 6.0, 7.0, pal.cream_shade)
+    line(mut c, 0.0, fy + 18.0, w, fy + 12.0, 7.0, pal.cream_shade)
+    loop (i: u64 = 0u64) {
+        if i >= 11u64 { break }
+        let px = w * (i.to_f32() * 0.1)
+        line(mut c, px, fy - 22.0, px, fy + 36.0, 10.0, pal.cream_shade)
+        continue(i + 1u64)
+    }
+    c.set_alpha(1.0)
+
+    // Apple tree on the left, framing the geese (scaled to viewport width on small screens).
+    let ts = std.num.clamp<f32>(w / 1050.0, 0.46, 1.12)
+    let tx = if w < 640.0 { w * 0.085 } else { w * 0.15 }
+    let base_y = ground_y + 24.0
+    lquad(mut c, tx, base_y, -4.0, 0.0, -16.0, -90.0, 6.0, -190.0, 0.0, ts, 42.0, pal.trunk_dark)
+    lquad(mut c, tx, base_y, -4.0, 0.0, -16.0, -90.0, 6.0, -190.0, 0.0, ts, 32.0, pal.trunk)
+    lquad(mut c, tx, base_y, 2.0, -166.0, 65.0, -194.0, 135.0, -172.0, 0.0, ts, 24.0, pal.trunk_dark)
+    lquad(mut c, tx, base_y, 2.0, -166.0, 65.0, -194.0, 135.0, -172.0, 0.0, ts, 17.0, pal.trunk)
+
+    // Foliage puffs (outline layer + fill layer).
+    ldisk(mut c, tx, base_y, -75.0, -235.0, 72.0, 0.0, ts, pal.grass_dark)
+    ldisk(mut c, tx, base_y, 5.0, -290.0, 88.0, 0.0, ts, pal.grass_dark)
+    ldisk(mut c, tx, base_y, 90.0, -237.0, 76.0, 0.0, ts, pal.grass_dark)
+    ldisk(mut c, tx, base_y, 25.0, -195.0, 68.0, 0.0, ts, pal.grass_dark)
+    ldisk(mut c, tx, base_y, -74.0, -238.0, 65.0, 0.0, ts, pal.leaf)
+    ldisk(mut c, tx, base_y, 4.0, -293.0, 80.0, 0.0, ts, pal.leaf)
+    ldisk(mut c, tx, base_y, 88.0, -240.0, 69.0, 0.0, ts, pal.leaf)
+    ldisk(mut c, tx, base_y, 24.0, -199.0, 60.0, 0.0, ts, pal.leaf)
+    ldisk(mut c, tx, base_y, -35.0, -281.0, 52.0, 0.0, ts, pal.leaf_light)
+    ldisk(mut c, tx, base_y, 52.0, -267.0, 46.0, 0.0, ts, pal.leaf_light)
+
+    // Apples tucked into the canopy and hanging from the branch.
+    let p1 = lpt(tx, base_y, -58.0, -232.0, 0.0, ts)
+    draw_apple(mut c, p1.x, p1.y, 16.0 * ts, pal)
+    let p2 = lpt(tx, base_y, 12.0, -262.0, 0.0, ts)
+    draw_apple(mut c, p2.x, p2.y, 17.0 * ts, pal)
+    let p3 = lpt(tx, base_y, 78.0, -232.0, 0.0, ts)
+    draw_apple(mut c, p3.x, p3.y, 15.0 * ts, pal)
+    let p4 = lpt(tx, base_y, 126.0, -148.0, 0.0, ts)
+    draw_apple(mut c, p4.x, p4.y, 16.0 * ts, pal)
+    let p5 = lpt(tx, base_y, -24.0, -208.0, 0.0, ts)
+    draw_apple(mut c, p5.x, p5.y, 14.0 * ts, pal)
+
+    // Grass tufts and tiny meadow flowers (static positions, wind sway).
+    loop (i: u64 = 0u64) {
+        if i >= 12u64 { break }
+        let gx = w * (0.05 + i.to_f32() * 0.08)
+        let gy = ground_y + 18.0 + (i % 3u64).to_f32() * 12.0
+        let sway = if reduced { 0.0 } else { std.f32.sin(t_sec * 1.6 + i.to_f32()) * 3.0 }
+        line(mut c, gx, gy, gx - 5.0 + sway, gy - 14.0, 3.0, pal.grass_dark)
+        line(mut c, gx + 3.0, gy, gx + 6.0 + sway, gy - 12.0, 3.0, pal.grass_dark)
+        continue(i + 1u64)
+    }
+}
+
+/// Checkerboard meadow board drawn with butt-capped horizontal rectangle strokes.
+pub fn draw_board(mut c: ui.canvas.Ctx, bx: f32, by: f32, bw: f32, bh: f32, cols: i32, rows: i32, alpha: f32, pal: applegeese.art.Palette) {
+    if !(alpha > 0.005) || cols <= 0 || rows <= 0 { return }
+    c.set_alpha(alpha)
+    let cw = bw / cols.to_f32()
+    let ch = bh / rows.to_f32()
+    for y in 0..rows {
+        for x in 0..cols {
+            if ((x + y) % 2) == 0 {
+                let x0 = bx + x.to_f32() * cw + 1.0
+                let x1 = bx + (x + 1).to_f32() * cw - 1.0
+                let cy = by + (y.to_f32() + 0.5) * ch
+                rect_line(mut c, x0, cy, x1, std.num.max<f32>(1.0, ch - 2.0), pal.board_b)
+            }
+        }
+    }
+    // Little corner fence posts around the board frame.
+    let post_col = pal.cream_shade
+    line(mut c, bx - 5.0, by - 5.0, bx - 5.0, by + 8.0, 8.0, post_col)
+    line(mut c, bx + bw + 5.0, by - 5.0, bx + bw + 5.0, by + 8.0, 8.0, post_col)
+    line(mut c, bx - 5.0, by + bh - 8.0, bx - 5.0, by + bh + 5.0, 8.0, post_col)
+    line(mut c, bx + bw + 5.0, by + bh - 8.0, bx + bw + 5.0, by + bh + 5.0, 8.0, post_col)
+    c.set_alpha(1.0)
+}

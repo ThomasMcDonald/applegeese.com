@@ -1,0 +1,29 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+jobs:
+    blood-build-and-test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Run Blood tests
+              run: ./scripts/test.sh
+
+            - name: Blood check and lint gate
+              run: ./scripts/stage.sh bash -c 'blood --db db check applegeese && blood --db db lint applegeese'
+
+            - name: Build static WASM site
+              run: ./scripts/build.sh
+
+            - name: Verify static outputs
+              run: |
+                  test -s index.html
+                  test -s surface.wasm
+                  test -s assets/host/canvas2d.js
+                  test -s dist/index.html
+                  test -s dist/surface.wasm
