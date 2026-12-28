@@ -1,0 +1,24 @@
+assets/goose/app.js
+  s_fddd35532c727e::t_0b7b7b4dd885cb 4-9,351,353-355
+  s_fddd35532c727e::t_85a85ba577356d 1898,1900-1902
+_headers
+  s_fddd35532c727e::t_7995dbc47ff3ba 7,19
+index.html
+  s_fddd35532c727e::t_24a3ed0e53d542 54-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "20cabc9b2209a85e7041babf1a8fabcba4159c2f",
+  "prompts": {},
+  "sessions": {
+    "s_fddd35532c727e": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d44fb1463ffe347Jo0lURXj7cq",
+        "model": "kimi-k3.2-flash"
+      },
+      "human_author": "ThomasMcDonald <thomasmcdonald1996@gmail.com>"
+    }
+  }
+}
