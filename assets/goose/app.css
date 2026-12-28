@@ -2099,7 +2099,7 @@ a {
     }
 }
 
-/* Wave 3: mode stepper, unlocks, modifiers, touch zone, stats & trace */
+/* Wave 3: mode stepper, unlocks, touch zone, stats & trace */
 
 .menu-col {
     gap: 22px;
@@ -2259,51 +2259,6 @@ a {
     transform: none;
 }
 
-.modifier-toggles {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    min-height: 32px;
-    margin-top: -8px;
-    margin-bottom: -6px;
-}
-
-.modifier-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 72px;
-    min-height: 32px;
-    padding: 4px 13px;
-    border: 1px solid var(--hairline);
-    border-radius: 0;
-    background: transparent;
-    color: var(--muted);
-    font-size: 12px;
-    letter-spacing: 0.06em;
-    text-transform: lowercase;
-    transition:
-        color 0.15s ease,
-        border-color 0.15s ease;
-}
-
-.modifier-pill:hover:not(:disabled) {
-    color: var(--text);
-    border-color: var(--muted);
-}
-
-.modifier-pill[aria-pressed="true"] {
-    color: var(--accent);
-    border-color: var(--accent);
-}
-
-.modifier-pill:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
-}
-
 .touch-zone {
     display: flex;
     flex: 1 1 0;
@@ -2407,27 +2362,6 @@ a {
     line-height: 1.15;
     letter-spacing: 0.02em;
     white-space: nowrap;
-}
-
-.pure-tag {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    align-self: flex-start;
-    min-height: 18px;
-    padding: 1px 6px;
-    border: 1px solid var(--hairline);
-    border-radius: 0;
-    background: var(--surface);
-    color: var(--muted);
-    font-size: 10px;
-    line-height: 1.2;
-    letter-spacing: 0.08em;
-    text-transform: lowercase;
-}
-
-#sharePureTag {
-    align-self: center;
 }
 
 .over-unlock {
@@ -2705,16 +2639,6 @@ a {
         font-size: 10px;
     }
 
-    .modifier-toggles {
-        min-height: 28px;
-        margin: -4px 0;
-    }
-
-    .modifier-pill {
-        min-height: 28px;
-        font-size: 11px;
-    }
-
     .stats-modal {
         padding: 8px 14px 10px;
     }
@@ -2939,19 +2863,6 @@ a {
 
 #menu .toggles .quiet[aria-pressed="true"] .toggle-dot {
     background: var(--accent);
-}
-
-#modifierToggles.modifier-toggles {
-    height: 36px;
-    min-height: 36px;
-    flex: 0 0 36px;
-    margin: 0;
-    visibility: visible;
-}
-
-#modifierToggles.modifiers-off {
-    visibility: hidden !important;
-    pointer-events: none !important;
 }
 
 #menu #playBtn {

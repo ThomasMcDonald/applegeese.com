@@ -53,8 +53,8 @@
             content="Goose Game — grow the longest neck in an apple orchard"
         />
 
-        <link rel="stylesheet" href="assets/goose/app.css?v=a2da85df84" />
-        <script src="assets/goose/app.js?v=950451a36c" defer></script>
+        <link rel="stylesheet" href="assets/goose/app.css?v=70b2dde867" />
+        <script src="assets/goose/app.js?v=cbbab950dd" defer></script>
     </head>
 
     <body>
@@ -336,23 +336,6 @@
                         </button>
                     </div>
 
-                    <div class="modifier-toggles modifiers-off rise" id="modifierToggles" aria-hidden="false">
-                        <button
-                            type="button"
-                            class="modifier-pill"
-                            id="rottenToggle"
-                            aria-pressed="false"
-                            title="Apples fade in 6s and leave 10s wall squares"
-                        >rotten</button>
-                        <button
-                            type="button"
-                            class="modifier-pill"
-                            id="pureToggle"
-                            aria-pressed="false"
-                            title="No power-ups"
-                        >pure</button>
-                    </div>
-
                     <button type="button" class="primary rise" id="playBtn">
                         play
                     </button>
@@ -509,7 +492,6 @@
                             <div class="hud-status-stack" id="hudStatusStack" hidden>
                                 <span class="ghost-status" id="ghostStatus" hidden></span>
                                 <span class="target-pill hud-target" id="hudTarget" hidden></span>
-                                <span class="pure-tag" id="hudPureTag" hidden>pure</span>
                             </div>
                             <div id="paused" hidden>
                                 <span>paused</span>
@@ -541,7 +523,6 @@
                     <div class="over-challenge" id="overChallenge" hidden></div>
                     <div class="share-card" id="shareCard" aria-label="Run summary card">
                         <div class="share-card-head" id="shareCardHead">applegeese · classic</div>
-                        <span class="pure-tag" id="sharePureTag" hidden>pure</span>
                         <div class="share-card-stats" id="shareCardStats">
                             score 0 · neck 1 · golden 0
                         </div>
