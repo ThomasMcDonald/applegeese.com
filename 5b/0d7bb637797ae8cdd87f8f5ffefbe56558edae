@@ -1,0 +1,35 @@
+sw.js
+  s_197942c8df9d77::t_7f43f3b2e13cc3 8
+  s_197942c8df9d77::t_c2b78da010aa0f 2,9
+index.html
+  s_197942c8df9d77::t_48f36fd3df74c3 57
+  s_197942c8df9d77::t_969d79798f7603 56
+  s_197942c8df9d77::t_4f1ff16cf6d5d1 240,242-258
+  s_197942c8df9d77::t_823ff802311a4c 32,49
+assets/goose/app.js
+  s_197942c8df9d77::t_9c564e6238c3ba 867
+  s_197942c8df9d77::t_38f3bf7e3ec121 2643-2649
+  s_197942c8df9d77::t_fcca4a1450d493 6730
+  s_197942c8df9d77::t_fc79657a5baa9a 882-895
+assets/goose/app.css
+  s_197942c8df9d77::t_06fe8d638f1946 2255
+  s_197942c8df9d77::t_cd8091df576bb0 2177,2179-2203
+  s_197942c8df9d77::t_ead5bedbc6a44d 2230-2231,2234
+  s_197942c8df9d77::t_5b95f012abda22 2689,2694-2695
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5b0d7bb637797ae8cdd87f8f5ffefbe56558edae",
+  "prompts": {},
+  "sessions": {
+    "s_197942c8df9d77": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4473a2e0ffeLjddnk4ZfhLPOa",
+        "model": "kimi-k3.2-flash"
+      },
+      "human_author": "ThomasMcDonald <thomasmcdonald1996@gmail.com>"
+    }
+  }
+}
