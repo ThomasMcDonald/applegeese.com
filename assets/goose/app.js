@@ -11,7 +11,7 @@
         return document.getElementById(id);
     };
 
-    var GRID = 20;
+    var GRID = 16;
     var TIME_LIMIT_MS = 60000;
     var MAX_GHOST_STEPS = 6000;
     var MAX_TRACE_POINTS = 100000;
@@ -222,6 +222,7 @@
     var DAILY_DONE_KEY = "gooseGameDailyCompleted";
     var BEST_GHOST_PREFIX = "gooseGameBestGhost_";
     var MAX_GHOST_BYTES = 400;
+    var LEGACY_GHOST_GRID = 20;
     var HONK_COOLDOWN_MS = 450;
 
     var MODE_UNLOCK_KEY = "gooseGameUnlockedModes";
@@ -618,7 +619,7 @@
             var rawGhost = params.get("ghost");
             if (rawGhost) {
                 var decodedGhost = decodeGhostToken(rawGhost);
-                if (decodedGhost) {
+                if (isDecodedGhostUsable(decodedGhost)) {
                     linkGhostData = decodedGhost;
                     linkGhostDay = mode === "daily" ? dailyDay : null;
                     linkGhostMode = mode;
@@ -640,6 +641,7 @@
         return Boolean(
             linkGhostSession &&
             linkGhostData &&
+            isDecodedGhostUsable(linkGhostData) &&
             linkGhostMode === mode &&
             (linkGhostMode !== "daily" || linkGhostDay === dailyDay)
         );
@@ -2838,6 +2840,7 @@
 
             if (scoreValue > beforeBest && scoreValue > 0 && g) {
                 store.set(DAILY_GHOST_PREFIX + dailyDay, JSON.stringify({
+                    grid: GRID,
                     score: scoreValue,
                     token: encodeGhostToken(g)
                 }));
@@ -2866,6 +2869,7 @@
             highScores[mode] = scoreValue;
             if (scoreValue > 0 && g) {
                 store.set(BEST_GHOST_PREFIX + mode, JSON.stringify({
+                    grid: GRID,
                     score: scoreValue,
                     token: encodeGhostToken(g)
                 }));
@@ -3198,7 +3202,7 @@
         var speeds = g.speedEvents || [];
 
         // Pack all three event streams under a safe byte cap (~400 bytes) at clean segment boundaries.
-        var byteBudget = MAX_GHOST_BYTES - 18;
+        var byteBudget = MAX_GHOST_BYTES - 20;
         var turnSegs = turns.map(function (ev) {
             return varintBytes(ev.delta).concat([GHOST_DIR_INDEX[ev.dir] !== undefined ? GHOST_DIR_INDEX[ev.dir] : 1]);
         });
@@ -3229,7 +3233,8 @@
             }
         }
 
-        var out = [2].concat(varintBytes(initialInterval), varintBytes(endTick));
+        // v3 stamps the board grid byte in the token header so old-grid links never mix in.
+        var out = [3, GRID].concat(varintBytes(initialInterval), varintBytes(endTick));
         out = out.concat(varintBytes(chosen[0].length));
         chosen[0].forEach(function (seg) { out = out.concat(seg); });
         out = out.concat(varintBytes(chosen[1].length));
@@ -3270,10 +3275,20 @@
             }
 
             var version = bytes[pos++];
-            if (version !== 1 && version !== 2) {
+            if (version !== 1 && version !== 2 && version !== 3) {
                 return null;
             }
-            var initialIntervalMs = version === 2 ? readVarint() : 100;
+            var tokenGrid = LEGACY_GHOST_GRID;
+            if (version === 3) {
+                if (pos >= bytes.length) {
+                    return null;
+                }
+                tokenGrid = bytes[pos++];
+                if (tokenGrid <= 0 || tokenGrid > 64) {
+                    return null;
+                }
+            }
+            var initialIntervalMs = version >= 2 ? readVarint() : 100;
             var endTick = readVarint();
             var turnCount = readVarint();
             if (turnCount > 600) {
@@ -3311,7 +3326,7 @@
             }
 
             var speeds = [];
-            if (version === 2 && pos < bytes.length) {
+            if (version >= 2 && pos < bytes.length) {
                 var speedCount = readVarint();
                 if (speedCount > 600) {
                     return null;
@@ -3327,6 +3342,7 @@
 
             return {
                 version: version,
+                grid: tokenGrid,
                 initialIntervalMs: Math.max(20, Math.min(1000, initialIntervalMs || 100)),
                 endTick: endTick,
                 turns: turns,
@@ -3455,6 +3471,41 @@
     }
 
 
+    function pointsFitGrid(points) {
+        if (!Array.isArray(points)) {
+            return true;
+        }
+        for (var i = 0; i < points.length; i++) {
+            var p = points[i];
+            if (
+                !p ||
+                typeof p.x !== "number" ||
+                typeof p.y !== "number" ||
+                p.x < 0 ||
+                p.y < 0 ||
+                p.x >= GRID ||
+                p.y >= GRID
+            ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function isDecodedGhostUsable(decoded) {
+        if (!decoded || typeof decoded !== "object" || decoded.grid !== GRID) {
+            return false;
+        }
+        return pointsFitGrid(decoded.path);
+    }
+
+    function isSavedGhostUsable(saved) {
+        if (!saved || typeof saved !== "object" || saved.grid !== GRID) {
+            return false;
+        }
+        return pointsFitGrid(saved.path);
+    }
+
     function selectGhostTokenForRun() {
         if (!isGhostEnabled()) {
             return null;
@@ -3474,8 +3525,13 @@
                     return null;
                 }
                 var parsedD = JSON.parse(rawD);
-                var decD = parsedD && decodeGhostToken(parsedD.token);
-                return decD ? { decoded: decD, score: Number(parsedD.score) || 0 } : null;
+                if (!isSavedGhostUsable(parsedD)) {
+                    return null;
+                }
+                var decD = decodeGhostToken(parsedD.token);
+                return isDecodedGhostUsable(decD)
+                    ? { decoded: decD, score: Number(parsedD.score) || 0 }
+                    : null;
             } catch (error) {
                 return null;
             }
@@ -3486,8 +3542,11 @@
                 return null;
             }
             var parsed = JSON.parse(raw);
-            var dec = parsed && decodeGhostToken(parsed.token);
-            return dec
+            if (!isSavedGhostUsable(parsed)) {
+                return null;
+            }
+            var dec = decodeGhostToken(parsed.token);
+            return isDecodedGhostUsable(dec)
                 ? {
                     decoded: dec,
                     score: Number(parsed.score) || 0,
@@ -3501,7 +3560,7 @@
     }
 
     function makeGhostReplayState(pick, runMode) {
-        if (!pick || !pick.decoded) {
+        if (!pick || !isDecodedGhostUsable(pick.decoded)) {
             return null;
         }
         var track = buildGhostTrack(
@@ -3511,6 +3570,9 @@
             runMode,
             pick.timeMs || 0
         );
+        if (!track || !pointsFitGrid(track.path)) {
+            return null;
+        }
         track.shared = Boolean(pick.shared);
         return track;
     }
@@ -4169,7 +4231,7 @@
     }
 
     function drawAppleAt(ax, ay, s, golden) {
-        var inset = Math.max(2, Math.round(s * 0.18));
+        var inset = Math.max(1, Math.round(s * 0.11));
         var size = Math.max(2, Math.round(s - inset * 2));
         var ix = Math.round(ax + inset);
         var iy = Math.round(ay + inset);
@@ -4556,6 +4618,23 @@
         boardCtx.fillStyle = colors.surface;
         boardCtx.fillRect(0, 0, w, h);
 
+        // Subtle alternating ~3% contrast tiles for lanes (works on dark and light schemes).
+        boardCtx.save();
+        boardCtx.fillStyle = colors.text || colors.muted;
+        boardCtx.globalAlpha = 0.03;
+        for (var ty = 0; ty < GRID; ty++) {
+            for (var tx = 0; tx < GRID; tx++) {
+                if ((tx + ty) % 2 === 1) {
+                    var tileX = Math.round(tx * s);
+                    var tileY = Math.round(ty * s);
+                    var tileW = Math.max(1, Math.round((tx + 1) * s) - tileX);
+                    var tileH = Math.max(1, Math.round((ty + 1) * s) - tileY);
+                    boardCtx.fillRect(tileX, tileY, tileW, tileH);
+                }
+            }
+        }
+        boardCtx.restore();
+
         boardCtx.strokeStyle = colors.grid;
         boardCtx.lineWidth = 1;
         boardCtx.beginPath();
@@ -4829,6 +4908,7 @@
             lifetimeStats.bestSprintMs = timeMs;
             saveLifetimeStats();
             store.set(BEST_GHOST_PREFIX + "sprint", JSON.stringify({
+                grid: GRID,
                 timeMs: timeMs,
                 score: g.score,
                 token: encodeGhostToken(g)

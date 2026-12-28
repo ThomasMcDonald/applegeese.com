@@ -2546,10 +2546,16 @@ a {
     #play {
         padding:
             max(4px, env(safe-area-inset-top))
-            max(4px, env(safe-area-inset-right))
+            max(2px, env(safe-area-inset-right))
             max(5px, env(safe-area-inset-bottom))
-            max(4px, env(safe-area-inset-left));
+            max(2px, env(safe-area-inset-left));
         gap: 2px;
+    }
+
+    #boardWrap {
+        width: 100%;
+        margin: 0;
+        padding: 0;
     }
 
     .menu-col {
