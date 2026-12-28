@@ -29,7 +29,7 @@
         <meta property="og:site_name" content="AppleGeese" />
         <meta
             property="og:image"
-            content="https://applegeese.com/assets/goose/social-card.png"
+            content="https://applegeese.com/assets/goose/social-card.png?v=6b22b9f9"
         />
         <meta property="og:image:width" content="1200" />
         <meta property="og:image:height" content="630" />
@@ -46,15 +46,15 @@
         />
         <meta
             name="twitter:image"
-            content="https://applegeese.com/assets/goose/social-card.png"
+            content="https://applegeese.com/assets/goose/social-card.png?v=6b22b9f9"
         />
         <meta
             name="twitter:image:alt"
             content="Goose Game — grow the longest neck in an apple orchard"
         />
 
-        <link rel="stylesheet" href="assets/goose/app.css?v=eed65e63c3" />
-        <script src="assets/goose/app.js?v=1693a4b6ba" defer></script>
+        <link rel="stylesheet" href="assets/goose/app.css?v=6f9213e0ed" />
+        <script src="assets/goose/app.js?v=d0ff5eae8b" defer></script>
     </head>
 
     <body>
@@ -163,7 +163,31 @@
                         <rect x="9" y="2.5" width="4.5" height="4.5" />
                         <rect x="5.75" y="9" width="4.5" height="4.5" />
                     </svg>
-                    <span class="style-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                    <span class="style-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                </button>
+                <button
+                    type="button"
+                    class="icon-btn corner stats-corner rise"
+                    id="menuStatsBtn"
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                    aria-controls="statsModal"
+                    aria-label="Stats and achievements"
+                    title="stats"
+                >
+                    <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 16 16"
+                        aria-hidden="true"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                    >
+                        <rect x="2" y="9" width="3" height="5" />
+                        <rect x="6.5" y="5.5" width="3" height="8.5" />
+                        <rect x="11" y="2" width="3" height="12" />
+                    </svg>
                 </button>
                 <button
                     type="button"
@@ -196,42 +220,54 @@
                 <div class="menu-col">
                     <h2 class="title rise"><span>goose</span> game</h2>
 
-                    <div class="tabs-group rise">
-                        <div class="tabs" role="group" aria-label="Choose a mode">
+                    <div class="mode-picker rise" id="modePicker">
+                        <div
+                            class="mode-stepper"
+                            id="modeStepper"
+                            role="group"
+                            aria-label="Choose a mode"
+                        >
                             <button
                                 type="button"
-                                class="tab"
-                                data-mode="classic"
-                                aria-pressed="true"
+                                class="mode-step-btn"
+                                id="modePrevBtn"
+                                aria-label="Previous mode"
+                                title="previous mode"
                             >
-                                classic
+                                ‹
                             </button>
+                            <div class="mode-step-label" id="modeStepLabel" aria-live="polite">
+                                <span id="modeName">classic</span>
+                                <span
+                                    class="mode-lock"
+                                    id="modeLock"
+                                    role="img"
+                                    aria-label="Locked"
+                                    title="locked"
+                                    hidden
+                                ></span>
+                            </div>
                             <button
                                 type="button"
-                                class="tab"
-                                data-mode="wrapped"
-                                aria-pressed="false"
+                                class="mode-step-btn"
+                                id="modeNextBtn"
+                                aria-label="Next mode"
+                                title="next mode"
                             >
-                                wrapped
-                            </button>
-                            <button
-                                type="button"
-                                class="tab"
-                                data-mode="timed"
-                                aria-pressed="false"
-                            >
-                                timed
-                            </button>
-                            <button
-                                type="button"
-                                class="tab"
-                                data-mode="daily"
-                                aria-pressed="false"
-                            >
-                                daily
+                                ›
                             </button>
                         </div>
-                        <div class="daily-subtitle" id="dailySubtitle" hidden></div>
+                        <div
+                            class="mode-dots"
+                            id="modeDots"
+                            role="group"
+                            aria-label="Game modes"
+                        ></div>
+                        <div
+                            class="mode-subtitle"
+                            id="modeSubtitle"
+                            aria-live="polite"
+                        >walls end the run</div>
                     </div>
 
                     <div class="stats rise">
@@ -253,7 +289,7 @@
                             ></div>
                             <span class="daily-streak-label" id="dailyStreakLabel">0d streak</span>
                         </div>
-                        <div class="hint" id="hint">walls end the run</div>
+                        <div class="hint" id="hint" hidden>walls end the run</div>
                         <div class="target-pill" id="menuTarget" hidden></div>
                     </div>
 
@@ -296,6 +332,23 @@
                         </button>
                     </div>
 
+                    <div class="modifier-toggles rise" id="modifierToggles">
+                        <button
+                            type="button"
+                            class="modifier-pill"
+                            id="rottenToggle"
+                            aria-pressed="false"
+                            title="Apples fade in 6s and leave 10s wall squares"
+                        >rotten</button>
+                        <button
+                            type="button"
+                            class="modifier-pill"
+                            id="pureToggle"
+                            aria-pressed="false"
+                            title="No power-ups"
+                        >pure</button>
+                    </div>
+
                     <button type="button" class="primary rise" id="playBtn">
                         play
                     </button>
@@ -336,7 +389,7 @@
                                     <span class="combo-val" id="comboVal" hidden>×2</span>
                                 </span>
                             </span>
-                            <span class="metric">
+                            <span class="metric" id="bestMetric">
                                 <small>best</small>
                                 <b id="hudBest">0</b>
                             </span>
@@ -347,6 +400,10 @@
                             <span class="metric accent" id="timeMetric" hidden>
                                 <small>time</small>
                                 <b id="timeVal">60</b>
+                            </span>
+                            <span class="metric accent" id="sprintProgressMetric" hidden>
+                                <small>apples</small>
+                                <b id="sprintProgressVal">0/25</b>
                             </span>
                         </div>
                     </div>
@@ -421,7 +478,7 @@
                                 <rect x="9" y="2.5" width="4.5" height="4.5" />
                                 <rect x="5.75" y="9" width="4.5" height="4.5" />
                             </svg>
-                            <span class="style-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                            <span class="style-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
                         </button>
                         <button
                             type="button"
@@ -436,38 +493,41 @@
                         ></button>
                     </div>
                 </div>
-                <div id="boardWrap">
-                    <div id="boardBox">
-                        <canvas
-                            id="board"
-                            tabindex="-1"
-                            role="img"
-                            aria-label="Goose Game board"
-                        ></canvas>
-                        <div class="hud-status-stack" id="hudStatusStack" hidden>
-                            <span class="ghost-status" id="ghostStatus" hidden></span>
-                            <span class="target-pill hud-target" id="hudTarget" hidden></span>
-                        </div>
-                        <div id="paused" hidden>
-                            <span>paused</span>
-                            <small id="pauseHint">space to resume</small>
+                <div class="touch-zone" id="touchZone">
+                    <div id="boardWrap">
+                        <div id="boardBox">
+                            <canvas
+                                id="board"
+                                tabindex="-1"
+                                role="img"
+                                aria-label="Goose Game board"
+                            ></canvas>
+                            <div class="hud-status-stack" id="hudStatusStack" hidden>
+                                <span class="ghost-status" id="ghostStatus" hidden></span>
+                                <span class="target-pill hud-target" id="hudTarget" hidden></span>
+                                <span class="pure-tag" id="hudPureTag" hidden>pure</span>
+                            </div>
+                            <div id="paused" hidden>
+                                <span>paused</span>
+                                <small id="pauseHint">space to resume</small>
+                            </div>
                         </div>
                     </div>
-                </div>
-                <div class="dpad" id="dpad" role="group" aria-label="Directional pad" hidden>
-                    <button type="button" class="dpad-btn dpad-up" data-pad-dir="up" aria-label="Turn up">
-                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10 8 5.5 12.5 10" /></svg>
-                    </button>
-                    <button type="button" class="dpad-btn dpad-left" data-pad-dir="left" aria-label="Turn left">
-                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>
-                    </button>
-                    <span class="dpad-center" aria-hidden="true"></span>
-                    <button type="button" class="dpad-btn dpad-right" data-pad-dir="right" aria-label="Turn right">
-                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>
-                    </button>
-                    <button type="button" class="dpad-btn dpad-down" data-pad-dir="down" aria-label="Turn down">
-                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 6 4.5 4.5L12.5 6" /></svg>
-                    </button>
+                    <div class="dpad" id="dpad" role="group" aria-label="Directional pad" hidden>
+                        <button type="button" class="dpad-btn dpad-up" data-pad-dir="up" aria-label="Turn up">
+                            <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10 8 5.5 12.5 10" /></svg>
+                        </button>
+                        <button type="button" class="dpad-btn dpad-left" data-pad-dir="left" aria-label="Turn left">
+                            <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>
+                        </button>
+                        <span class="dpad-center" aria-hidden="true"></span>
+                        <button type="button" class="dpad-btn dpad-right" data-pad-dir="right" aria-label="Turn right">
+                            <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>
+                        </button>
+                        <button type="button" class="dpad-btn dpad-down" data-pad-dir="down" aria-label="Turn down">
+                            <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 6 4.5 4.5L12.5 6" /></svg>
+                        </button>
+                    </div>
                 </div>
             </section>
 
@@ -477,6 +537,7 @@
                     <div class="over-challenge" id="overChallenge" hidden></div>
                     <div class="share-card" id="shareCard" aria-label="Run summary card">
                         <div class="share-card-head" id="shareCardHead">applegeese · classic</div>
+                        <span class="pure-tag" id="sharePureTag" hidden>pure</span>
                         <div class="share-card-stats" id="shareCardStats">
                             score 0 · neck 1 · golden 0
                         </div>
@@ -488,6 +549,7 @@
                     <div class="over-unlock" id="overUnlock" hidden></div>
                     <div class="share-actions">
                         <button type="button" class="share-action" id="copyResultBtn">copy result</button>
+                        <button type="button" class="share-action" id="saveTraceBtn">save trace</button>
                         <button type="button" class="share-action" id="shareBtn">share</button>
                         <button type="button" class="share-action" id="xBtn">x</button>
                         <button type="button" class="share-action" id="bskyBtn">bluesky</button>
@@ -516,6 +578,62 @@
                 aria-label="Goose style"
                 hidden
             ></div>
+
+            <div class="modal-backdrop" id="statsBackdrop" hidden>
+                <section
+                    class="stats-modal"
+                    id="statsModal"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="statsModalTitle"
+                    tabindex="-1"
+                >
+                    <div class="stats-modal-head">
+                        <h2 id="statsModalTitle">stats</h2>
+                        <button
+                            type="button"
+                            class="icon-btn stats-close"
+                            id="statsCloseBtn"
+                            aria-label="Close stats"
+                            title="close"
+                        >
+                            <svg
+                                width="14"
+                                height="14"
+                                viewBox="0 0 14 14"
+                                aria-hidden="true"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.5"
+                            >
+                                <path d="M2.5 2.5l9 9M11.5 2.5l-9 9" />
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="lifetime-stats" aria-label="Lifetime stats">
+                        <div class="stat-row">
+                            <span>apples eaten</span><b id="statApples">0</b>
+                        </div>
+                        <div class="stat-row">
+                            <span>longest neck</span><b id="statNeck">1</b>
+                        </div>
+                        <div class="stat-row">
+                            <span>total honks</span><b id="statHonks">0</b>
+                        </div>
+                        <div class="stat-row">
+                            <span>best daily streak</span><b id="statStreak">0d</b>
+                        </div>
+                        <div class="stat-row">
+                            <span>best sprint</span><b id="statSprint">—</b>
+                        </div>
+                        <div class="stat-row">
+                            <span>shared ghost w/l</span><b id="statGhostRecord">0–0</b>
+                        </div>
+                    </div>
+                    <h3 class="achievements-title">achievements</h3>
+                    <div class="achievement-list" id="achievementList"></div>
+                </section>
+            </div>
         </main>
     </body>
 </html>
