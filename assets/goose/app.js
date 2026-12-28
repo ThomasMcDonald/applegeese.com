@@ -864,7 +864,7 @@
     /* ---------- icons ---------- */
 
     function svg(inner) {
-        return '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + inner + "</svg>";
+        return '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + inner + "</svg>";
     }
 
     var ICON = {
@@ -878,6 +878,20 @@
         ghost: svg('<path d="M3.2 13.2V7.2a4.8 4.8 0 0 1 9.6 0v6l-1.6-1.2-1.6 1.2-1.6-1.2-1.6 1.2-1.6-1.2z"/><path d="M6.3 7.1h.01M9.7 7.1h.01"/>'),
         palette: svg('<rect x="2.5" y="2.5" width="11" height="11"/><path d="M8 2.5v11"/><path d="M8 8h5.5"/>')
     };
+
+    var MODE_ICONS = {
+        classic: '<rect x="2.5" y="2.5" width="11" height="11"/><path d="M8 2.5v11M2.5 8h11"/>',
+        daily: '<rect x="2.5" y="3.5" width="11" height="10"/><path d="M2.5 7h11"/><path d="M5 2v3M11 2v3"/>',
+        wrapped: '<path d="M5 2.5H2.5v11H5"/><path d="M11 2.5h2.5v11H11"/><path d="M5.5 8h5"/><path d="M8.5 5.5 11 8l-2.5 2.5"/>',
+        timed: '<rect x="2.5" y="4.5" width="11" height="9"/><path d="M5.5 4.5v-2h5v2"/><path d="M8 7v3l2 1"/>',
+        sprint: '<path d="M9 2 4.5 9H8l-1 5 4.5-7H8z"/>'
+    };
+
+    function modeIconSvg(id) {
+        return '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">' +
+            (MODE_ICONS[id] || MODE_ICONS.classic) +
+            "</svg>";
+    }
 
     /* ---------- colour schemes ---------- */
 
@@ -2626,6 +2640,13 @@
         buildModeDots();
         var unlocked = isModeUnlocked(mode);
         setText($("modeName"), mode);
+        var modeIconEl = $("modeIcon");
+        if (modeIconEl) {
+            var nextIconMarkup = modeIconSvg(mode);
+            if (modeIconEl.innerHTML !== nextIconMarkup) {
+                modeIconEl.innerHTML = nextIconMarkup;
+            }
+        }
         $("modeStepLabel").classList.toggle("locked", !unlocked);
         $("modeLock").hidden = unlocked;
 
@@ -6706,6 +6727,7 @@
     buildStyleMenu();
     buildModeDots();
     syncStyleMenu();
+    syncStepperUI();
     syncPadToggle();
     refreshHighScores();
     fitInk();

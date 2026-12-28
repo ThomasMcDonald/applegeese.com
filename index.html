@@ -29,7 +29,7 @@
         <meta property="og:site_name" content="AppleGeese" />
         <meta
             property="og:image"
-            content="https://applegeese.com/assets/goose/social-card.png?v=6b22b9f9"
+            content="https://applegeese.com/assets/goose/social-card.png?v=7c29a9574b"
         />
         <meta property="og:image:width" content="1200" />
         <meta property="og:image:height" content="630" />
@@ -46,15 +46,15 @@
         />
         <meta
             name="twitter:image"
-            content="https://applegeese.com/assets/goose/social-card.png?v=6b22b9f9"
+            content="https://applegeese.com/assets/goose/social-card.png?v=7c29a9574b"
         />
         <meta
             name="twitter:image:alt"
             content="Goose Game — grow the longest neck in an apple orchard"
         />
 
-        <link rel="stylesheet" href="assets/goose/app.css?v=b3b324eebc" />
-        <script src="assets/goose/app.js?v=1a363a1ac4" defer></script>
+        <link rel="stylesheet" href="assets/goose/app.css?v=1b5932d956" />
+        <script src="assets/goose/app.js?v=135a77fa09" defer></script>
     </head>
 
     <body>
@@ -237,15 +237,25 @@
                                 ‹
                             </button>
                             <div class="mode-step-label" id="modeStepLabel" aria-live="polite">
+                                <span class="mode-icon" id="modeIcon" aria-hidden="true"></span>
                                 <span id="modeName">classic</span>
-                                <span
-                                    class="mode-lock"
-                                    id="modeLock"
-                                    role="img"
-                                    aria-label="Locked"
-                                    title="locked"
-                                    hidden
-                                ></span>
+                                <span class="mode-lock" id="modeLock" title="locked" aria-hidden="true" hidden>
+                                    <svg
+                                        width="14"
+                                        height="14"
+                                        viewBox="0 0 16 16"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="1.6"
+                                        stroke-linecap="square"
+                                        stroke-linejoin="miter"
+                                        aria-hidden="true"
+                                    >
+                                        <path d="M4.5 7.5v-4h7v4" />
+                                        <rect x="3" y="7.5" width="10" height="6.5" />
+                                        <path d="M8 10v1.8" />
+                                    </svg>
+                                </span>
                             </div>
                             <button
                                 type="button"

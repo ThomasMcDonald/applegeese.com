@@ -2174,14 +2174,33 @@ a {
     color: var(--muted);
 }
 
+.mode-icon,
 .mode-lock {
-    display: inline-block;
-    flex: 0 0 8px;
-    width: 8px;
-    height: 8px;
-    box-sizing: border-box;
-    border: 1px solid var(--muted);
-    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 15px;
+    height: 15px;
+    color: var(--muted);
+    line-height: 1;
+}
+
+.mode-lock {
+    width: 14px;
+    height: 14px;
+}
+
+.mode-icon svg {
+    display: block;
+    width: 15px;
+    height: 15px;
+}
+
+.mode-lock svg {
+    display: block;
+    width: 14px;
+    height: 14px;
 }
 
 .mode-dots {
@@ -2208,10 +2227,11 @@ a {
 .mode-dot::after {
     content: "";
     display: block;
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     box-sizing: border-box;
     border: 1px solid var(--muted);
+    border-radius: 50%;
     background: transparent;
     opacity: 0.75;
     transition:
@@ -2232,6 +2252,7 @@ a {
 }
 
 .mode-dot:focus-visible {
+    border-radius: 50%;
     outline: 1px solid var(--accent);
     outline-offset: 1px;
 }
@@ -2665,14 +2686,13 @@ a {
 }
 
 #menu .menu-col > .title {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display: block;
     height: 40px;
     min-height: 40px;
     flex: 0 0 40px;
     margin: 0;
-    line-height: 1.15;
+    line-height: 40px;
+    text-align: center;
 }
 
 #menu .mode-picker {

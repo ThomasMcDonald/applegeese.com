@@ -1,12 +1,12 @@
 const CACHE_PREFIX = "applegeese-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v13";
+const CACHE_NAME = CACHE_PREFIX + "shell-v14";
 const SHELL = [
     "/",
     "/index.html",
     "/favicon.svg",
     "/manifest.webmanifest",
-    "/assets/goose/app.css?v=b3b324eebc",
-    "/assets/goose/app.js?v=1a363a1ac4"
+    "/assets/goose/app.css?v=1b5932d956",
+    "/assets/goose/app.js?v=135a77fa09"
 ];
 
 self.addEventListener("install", (event) => {
