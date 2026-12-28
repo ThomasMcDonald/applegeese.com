@@ -1,3 +1,3 @@
 # applegeese.com
 
-Your one stop shop for Goose related games created by various AI models.
+Home of Goose Game — a goose-themed snake game at applegeese.com, created with AI.
