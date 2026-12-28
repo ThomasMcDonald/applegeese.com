@@ -1,0 +1,19 @@
+_headers
+  s_fddd35532c727e::t_3c579b8132aff2 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "45851ff3ad870bf77441e8f649bc56a80720406c",
+  "prompts": {},
+  "sessions": {
+    "s_fddd35532c727e": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d44fb1463ffe347Jo0lURXj7cq",
+        "model": "kimi-k3.2-flash"
+      },
+      "human_author": "ThomasMcDonald <thomasmcdonald1996@gmail.com>"
+    }
+  }
+}
