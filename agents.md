@@ -45,4 +45,4 @@ Example (first commit on a branch for APP-15):
 ## Code Style
 
 - Indent with 4 spaces (as used throughout this project's HTML/CSS/JS)
-- All pages share a consistent dark/light mode pattern driven by `prefers-color-scheme`
+- Colour schemes are user-selected (Blood, Rosé Pine, Rosé Pine Dawn, Paper), default to Blood, and are stored in `localStorage` under `applegeeseScheme`
