@@ -1,6 +1,12 @@
 (function () {
     "use strict";
 
+    var inkRootCanvas = document.getElementById("ink");
+    var boardRootCanvas = document.getElementById("board");
+    if (!inkRootCanvas || !boardRootCanvas || !inkRootCanvas.getContext || !boardRootCanvas.getContext) {
+        return;
+    }
+
     var $ = function (id) {
         return document.getElementById(id);
     };
@@ -342,8 +348,11 @@
     /* ---------- drifting ink canvas ---------- */
 
     var appEl = $("app");
-    var inkCanvas = $("ink");
+    var inkCanvas = inkRootCanvas;
     var inkCtx = inkCanvas.getContext("2d");
+    if (!inkCtx) {
+        return;
+    }
     var blooms = [];
     var inkDirty = true;
     var inkEpoch = performance.now();
@@ -1886,8 +1895,11 @@
 
     /* ---------- board drawing ---------- */
 
-    var boardCanvas = $("board");
+    var boardCanvas = boardRootCanvas;
     var boardCtx = boardCanvas.getContext("2d");
+    if (!boardCtx) {
+        return;
+    }
     var boardBox = $("boardBox");
     var boardWrap = $("boardWrap");
     var boardCssSize = 300;
