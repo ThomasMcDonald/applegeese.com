@@ -1,0 +1,29 @@
+index.html
+  s_f3ac9789156f53::t_c65377a2556716 26
+  s_f3ac9789156f53::t_313e16d6c9dc53 41
+  s_f3ac9789156f53::t_f4ad23d343e713 9,69
+  s_f3ac9789156f53::t_4b711e64554480 86-87,101
+  s_f3ac9789156f53::t_6b808844cb53fc 107-111,123-127
+README.md
+  s_f3ac9789156f53::t_a432bc1eca2620 3
+sitemap.xml
+  s_f3ac9789156f53::t_564d5331ac72f6 5,9
+agents.md
+  s_f3ac9789156f53::t_308de554e8c2e4 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e37ed5a8355817f2fda5eb05bfde094d6e57709b",
+  "prompts": {},
+  "sessions": {
+    "s_f3ac9789156f53": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d454b6a5cffe5sMTEV0ezqKciE",
+        "model": "kimi-k3.2-flash"
+      },
+      "human_author": "ThomasMcDonald <thomasmcdonald1996@gmail.com>"
+    }
+  }
+}
