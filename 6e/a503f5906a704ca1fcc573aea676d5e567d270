@@ -1,0 +1,40 @@
+index.html
+  s_197942c8df9d77::t_adcc8b20a26344 56-57
+assets/goose/app.js
+  s_197942c8df9d77::t_ce261e49b5750c 2843
+  s_197942c8df9d77::t_17c3fd70690cbf 4911
+  s_197942c8df9d77::t_86e885d83f13cf 644
+  s_197942c8df9d77::t_5f2f143be68d68 3205
+  s_197942c8df9d77::t_95c93a20f18711 622
+  s_197942c8df9d77::t_a135a0638a28f3 3345
+  s_197942c8df9d77::t_9fc09854a215a6 4234
+  s_197942c8df9d77::t_624006bea783a2 3474-3508,3528-3534,3545-3549,3563,3573-3575
+  s_197942c8df9d77::t_8829683f4815a6 3329
+  s_197942c8df9d77::t_8e00434e91d591 225
+  s_197942c8df9d77::t_c7b97ba12eb12e 3236-3237
+  s_197942c8df9d77::t_c8b6b5477819ec 4621-4637
+  s_197942c8df9d77::t_dc25b202e10e52 3278,3281-3291
+  s_197942c8df9d77::t_70e512bde10510 2872
+  s_197942c8df9d77::t_492a78a58103b8 14
+sw.js
+  s_197942c8df9d77::t_d3fcdfbda84b35 2,8-9
+assets/goose/app.css
+  s_197942c8df9d77::t_700bec0dd3508f 2549,2551,2555-2558
+  s_197942c8df9d77::t_09c6e5a0caad53 2559-2560
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6ea503f5906a704ca1fcc573aea676d5e567d270",
+  "prompts": {},
+  "sessions": {
+    "s_197942c8df9d77": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4473a2e0ffeLjddnk4ZfhLPOa",
+        "model": "kimi-k3.2-flash"
+      },
+      "human_author": "ThomasMcDonald <thomasmcdonald1996@gmail.com>"
+    }
+  }
+}
