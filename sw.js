@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "applegeese-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v10";
+const CACHE_NAME = CACHE_PREFIX + "shell-v11";
 const SHELL = [
     "/",
     "/index.html",
@@ -28,37 +28,43 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
     let hadLegacyCache = false;
-    event.waitUntil(
-        caches.keys()
-            .then((keys) =>
-                Promise.all(
-                    keys.map((key) => {
-                        if (key.indexOf(CACHE_PREFIX) === 0 && key !== CACHE_NAME) {
-                            hadLegacyCache = true;
-                            return caches.delete(key);
-                        }
-                        return undefined;
-                    })
-                )
+    const activated = caches.keys()
+        .then((keys) =>
+            Promise.all(
+                keys.map((key) => {
+                    if (key.indexOf(CACHE_PREFIX) === 0 && key !== CACHE_NAME) {
+                        hadLegacyCache = true;
+                        return caches.delete(key);
+                    }
+                    return undefined;
+                })
             )
-            .then(() => self.clients.claim())
-            .then(() => (hadLegacyCache ? self.clients.matchAll({ type: "window" }) : []))
-            .then((clients) =>
-                Promise.all(
-                    clients.map((client) => {
-                        try {
-                            if (new URL(client.url).origin !== self.location.origin) {
-                                return Promise.resolve();
-                            }
-                            // Upgrade-only one-time reload so clients on old cached JS pick up the new shell.
-                            return client.navigate(client.url).catch(() => undefined);
-                        } catch (error) {
-                            return Promise.resolve();
+        )
+        .then(() => self.clients.claim())
+        .then(() => hadLegacyCache);
+
+    event.waitUntil(activated);
+
+    // Never await client.navigate inside activate's waitUntil (navigation can wait on activation).
+    // Read hadLegacyCache only after caches.keys() has resolved.
+    activated.then((shouldReload) => {
+        if (!shouldReload) {
+            return;
+        }
+        setTimeout(() => {
+            self.clients.matchAll({ type: "window" }).then((clients) => {
+                clients.forEach((client) => {
+                    try {
+                        if (new URL(client.url).origin === self.location.origin) {
+                            client.navigate(client.url).catch(() => undefined);
                         }
-                    })
-                )
-            )
-    );
+                    } catch (error) {
+                        // Ignore clients that closed before reload.
+                    }
+                });
+            }).catch(() => undefined);
+        }, 120);
+    }).catch(() => undefined);
 });
 
 self.addEventListener("fetch", (event) => {
