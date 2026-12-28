@@ -196,23 +196,23 @@
             todayKey: "gooseGameDailyToday"
         },
         wrapped: {
-            hint: "exit one side, enter the other",
-            desc: "exit one side, enter the other",
-            unlockHint: "unlock: complete 1 classic run",
+            hint: "wrap around the edges",
+            desc: "wrap around the edges",
+            unlockHint: "finish 1 classic run to unlock",
             highKey: "gooseGameHighScoreWrapped",
             todayKey: "gooseGameTodayScoreWrapped"
         },
         timed: {
-            hint: "score as much as you can in 60s",
-            desc: "score as much as you can in 60s",
-            unlockHint: "unlock: complete 1 daily run",
+            hint: "60 seconds to score",
+            desc: "60 seconds to score",
+            unlockHint: "finish 1 daily run to unlock",
             highKey: "gooseGameHighScoreTimed",
             todayKey: "gooseGameTodayScoreTimed"
         },
         sprint: {
-            hint: "25 apples · lowest time wins",
-            desc: "25-apple speedrun · classic walls",
-            unlockHint: "unlock: 25 classic/daily apples or neck 15",
+            hint: "25 apples · fastest time",
+            desc: "25 apples · fastest time",
+            unlockHint: "25 apples or neck 15 to unlock",
             highKey: "gooseGameSprintBestMs",
             todayKey: "gooseGameTodayScoreSprint"
         }
@@ -583,12 +583,12 @@
             var m = params.get("mode");
             var rawDay = params.get("day");
             var hasValidDay = rawDay !== null && isValidDayString(rawDay);
+            var hasDirectModeParam = Boolean(m && Object.prototype.hasOwnProperty.call(MODES, m));
             if (hasValidDay) {
                 dailyDay = rawDay;
             }
-            if (m && Object.prototype.hasOwnProperty.call(MODES, m)) {
+            if (hasDirectModeParam) {
                 mode = m;
-                unlockMode(mode, false);
                 directLinkView = true;
             } else if (hasValidDay) {
                 mode = "daily";
@@ -613,6 +613,9 @@
                         directLinkView = true;
                     }
                 }
+            }
+            if (hasDirectModeParam && challengeTarget !== null) {
+                unlockMode(mode, false);
             }
             var rawGhost = params.get("ghost");
             if (rawGhost) {
@@ -2608,7 +2611,10 @@
         var allowed = modifiersAllowedForMode(mode);
         var wrap = $("modifierToggles");
         if (wrap) {
-            wrap.hidden = !allowed;
+            // Fixed-height contextual row: hide visually without collapsing layout.
+            wrap.hidden = false;
+            wrap.classList.toggle("modifiers-off", !allowed);
+            wrap.setAttribute("aria-hidden", String(!allowed));
         }
         [
             ["rottenToggle", rottenOn],
@@ -2651,13 +2657,11 @@
         $("modeLock").hidden = unlocked;
 
         var subtitle = $("modeSubtitle");
+        var subtitleText = $("modeSubtitleText") || subtitle;
         if (unlocked) {
-            var desc = mode === "daily"
-                ? dailySubtitleText(dailyDay) + " · " + MODES[mode].desc
-                : MODES[mode].desc;
-            setText(subtitle, desc);
+            setText(subtitleText, mode === "daily" ? dailySubtitleText(dailyDay) : MODES[mode].desc);
         } else {
-            setText(subtitle, MODES[mode].unlockHint || "locked");
+            setText(subtitleText, MODES[mode].unlockHint || "locked");
         }
         subtitle.classList.toggle("locked", !unlocked);
 
@@ -2704,14 +2708,47 @@
         selectMenuMode(MODE_ORDER[next]);
     }
 
+    function renderWeekSquares(map) {
+        var week = $("week");
+        week.replaceChildren();
+        var activeCount = 0;
+        var labels = [];
+        for (var offset = -6; offset <= 0; offset++) {
+            var day = utcDayKey(offset);
+            var dayScore = map[day] || 0;
+            var sq = document.createElement("span");
+            sq.className = "sq";
+            if (dayScore > 0) {
+                sq.className += " on";
+                activeCount++;
+            }
+            if (offset === 0) {
+                sq.className += " today";
+            }
+            sq.setAttribute("aria-hidden", "true");
+            sq.title = day + ": " + dayScore;
+            week.appendChild(sq);
+            labels.push(day.slice(5) + " " + (dayScore > 0 ? dayScore : "–"));
+        }
+        week.setAttribute(
+            "aria-label",
+            "Last 7 days (" + activeCount + " active): " + labels.join(", ")
+        );
+    }
+
     function refreshMenu() {
         var isDaily = mode === "daily";
         var isSprint = mode === "sprint";
         var week = $("week");
         var dailyStrip = $("dailyStrip");
 
-        week.hidden = isDaily || isSprint;
-        dailyStrip.hidden = !isDaily;
+        // Fixed-height streak slot: both strips occupy the exact same grid cell.
+        week.hidden = false;
+        dailyStrip.hidden = false;
+        week.classList.toggle("slot-hidden", isDaily);
+        dailyStrip.classList.toggle("slot-hidden", !isDaily);
+        week.setAttribute("aria-hidden", String(isDaily));
+        dailyStrip.setAttribute("aria-hidden", String(!isDaily));
 
         if (isDaily) {
             refreshHighScores();
@@ -2729,6 +2766,7 @@
             setText($("todayVal"), "—");
             setText($("streakVal"), "—");
             setText($("hint"), MODES.sprint.hint);
+            renderWeekSquares(daysFromRecord(readRecord(mode)));
         } else {
             var record = readRecord(mode);
             var map = daysFromRecord(record);
@@ -2741,32 +2779,7 @@
             setText($("streakVal"), streak);
             setText($("hint"), MODES[mode].hint);
 
-            week.replaceChildren();
-            var activeCount = 0;
-            var labels = [];
-
-            for (var offset = -6; offset <= 0; offset++) {
-                var day = utcDayKey(offset);
-                var dayScore = map[day] || 0;
-                var sq = document.createElement("span");
-                sq.className = "sq";
-                if (dayScore > 0) {
-                    sq.className += " on";
-                    activeCount++;
-                }
-                if (offset === 0) {
-                    sq.className += " today";
-                }
-                sq.setAttribute("aria-hidden", "true");
-                sq.title = day + ": " + dayScore;
-                week.appendChild(sq);
-                labels.push(day.slice(5) + " " + (dayScore > 0 ? dayScore : "–"));
-            }
-
-            week.setAttribute(
-                "aria-label",
-                "Last 7 days (" + activeCount + " active): " + labels.join(", ")
-            );
+            renderWeekSquares(map);
         }
 
         syncStepperUI();
@@ -2779,13 +2792,14 @@
     function updateTargetPills() {
         var menuPill = $("menuTarget");
         var hudPill = $("hudTarget");
+        menuPill.hidden = false;
         if (challengeTarget === null) {
-            menuPill.hidden = true;
+            menuPill.classList.add("slot-hidden");
             hudPill.hidden = true;
             syncStatusStackVisibility();
             return;
         }
-        menuPill.hidden = false;
+        menuPill.classList.remove("slot-hidden");
         hudPill.hidden = false;
         var targetLabel = mode === "sprint" ? challengeTarget.toFixed(1) + "s" : String(challengeTarget);
         var label = "beat " + targetLabel;
@@ -2968,7 +2982,7 @@
     function syncToggles() {
         var ghostBtn = $("ghostToggle");
         var ghostActive = isGhostEnabled();
-        ghostBtn.innerHTML = ICON.ghost + '<span class="toggle-text">ghost ' + (ghostActive ? "on" : "off") + "</span>";
+        ghostBtn.innerHTML = ICON.ghost + '<span class="toggle-text">ghost</span><i class="toggle-dot" aria-hidden="true"></i>';
         ghostBtn.setAttribute("aria-pressed", String(ghostActive));
         ghostBtn.setAttribute("aria-label", "Ghost " + (ghostActive ? "on" : "off"));
         ghostBtn.setAttribute(
@@ -2993,7 +3007,7 @@
                 : "Sound effects " + (on ? "on" : "off");
 
             if (row[0].indexOf("Toggle") >= 0) {
-                btn.innerHTML = icon + '<span class="toggle-text">' + kind + " " + (on ? "on" : "off") + "</span>";
+                btn.innerHTML = icon + '<span class="toggle-text">' + kind + '</span><i class="toggle-dot" aria-hidden="true"></i>';
             } else {
                 btn.innerHTML = icon;
             }
@@ -3021,7 +3035,7 @@
             return;
         }
         var icon = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="6" y="2" width="4" height="12"/><rect x="2" y="6" width="12" height="4"/></svg>';
-        btn.innerHTML = icon + '<span class="toggle-text">pad ' + (padOn ? "on" : "off") + "</span>";
+        btn.innerHTML = icon + '<span class="toggle-text">pad</span><i class="toggle-dot" aria-hidden="true"></i>';
         btn.setAttribute("aria-pressed", String(padOn));
         var label = "Touch pad " + (padOn ? "on" : "off");
         btn.setAttribute("aria-label", label);
@@ -3623,7 +3637,7 @@
             newUnlocks: [],
             unlockNotices: [],
             noticesFinalized: false,
-            sharedGhostRun: Boolean(challengeTarget !== null || isGhostSessionActive()),
+            sharedGhostRun: false,
             sharedChallengeRecorded: false,
             trace: [{ x: startX, y: startY }],
             traceApples: [],
@@ -3648,6 +3662,7 @@
         spawnApple(g);
         spawnApple(g);
         g.ghostReplay = makeGhostReplayState(selectGhostTokenForRun(), mode);
+        g.sharedGhostRun = Boolean(g.ghostReplay && g.ghostReplay.shared);
         return g;
     }
 
@@ -3702,8 +3717,8 @@
         // Last-millisecond grace rescue: only a valid non-colliding turn saves and cancels grace.
         if (game.grace && game.grace.active) {
             if (isSafeGraceTurn(game, directionName)) {
-                game.dir = directionName;
-                game.dirQueue = [];
+                // Keep rescue direction first in queue so rapid follow-ups append behind it.
+                game.dirQueue = [directionName];
                 game.grace = null;
                 game.stepAccMs = game.stepIntervalMs;
             }
@@ -4877,7 +4892,7 @@
         if (challengeTargetBeatenNow(game, game.sprintCompleted, quantizeSprintMs(game.elapsedMs))) {
             unlockStyle("crown");
         }
-        if (game.ghostReplay && game.ghostReplay.targetScore > 0 && game.score > game.ghostReplay.targetScore) {
+        if (ghostReplayBeaten(game, false, quantizeSprintMs(game.elapsedMs))) {
             unlockStyle("crown");
         }
         if (game.pure && game.goose.length >= 40) {
@@ -4898,13 +4913,7 @@
             lifetimeStats.flawlessBest = Math.max(lifetimeStats.flawlessBest, game.flawlessChain);
             unlockAchievement("flawlessChain");
         }
-        if (
-            game.ghostReplay &&
-            game.ghostReplay.shared &&
-            ghostReplayBeaten(game, true, quantizeSprintMs(game.elapsedMs))
-        ) {
-            unlockStyle("crown");
-        }
+
     }
 
     function triggerBeatPulse() {
@@ -5112,11 +5121,14 @@
             }
         }
 
+        if (sharedWon || ghostReplayBeaten(g, false, timeMs)) {
+            unlockStyle("crown");
+        }
         if (g.sharedGhostRun && !g.sharedChallengeRecorded) {
             g.sharedChallengeRecorded = true;
-            if (sharedWon) {
+            var ghostChallengeWon = Boolean(sharedGhostBeaten || (g.sharedGhostRun && targetBeaten));
+            if (ghostChallengeWon) {
                 lifetimeStats.ghostWins += 1;
-                unlockStyle("crown");
             } else {
                 lifetimeStats.ghostLosses += 1;
             }
@@ -5186,8 +5198,7 @@
         g.noticesFinalized = true;
 
         var urlText = challengeShareUrl();
-        var hideUrl = g.mode === "sprint" && !sprintCompleted && !result.bestTimeMs;
-        $("shareUrl").hidden = hideUrl;
+        $("shareUrl").hidden = !urlText;
         setText($("shareUrl"), urlText);
         $("shareCard").setAttribute(
             "aria-label",
@@ -5255,8 +5266,10 @@
     function challengeShareUrl() {
         var m = result.mode || mode;
         if (m === "sprint") {
-            var ms = result.sprintCompleted ? result.timeMs : (lifetimeStats.bestSprintMs || result.timeMs);
-            return SHARE_ORIGIN + "?mode=sprint&beat=" + formatSprintSeconds(ms);
+            if (!result.sprintCompleted) {
+                return "";
+            }
+            return SHARE_ORIGIN + "?mode=sprint&beat=" + formatSprintSeconds(result.timeMs);
         }
         if (m === "daily") {
             return SHARE_ORIGIN + "?mode=daily&day=" + (result.day || dailyDay) +
@@ -5324,9 +5337,10 @@
     }
 
     function fullShareText() {
-        return $("shareUrl").hidden
+        var url = challengeShareUrl();
+        return !url || $("shareUrl").hidden
             ? shareTextBody()
-            : shareTextBody() + "\n" + challengeShareUrl();
+            : shareTextBody() + "\n" + url;
     }
 
     function fallbackCopyText(text) {
@@ -5402,11 +5416,15 @@
 
     function nativeShare() {
         if (navigator.share) {
-            navigator.share({
+            var shareData = {
                 title: shareCardHeadText(),
-                text: shareTextBody(),
-                url: challengeShareUrl()
-            }).catch(function (error) {
+                text: shareTextBody()
+            };
+            var url = challengeShareUrl();
+            if (url && !$("shareUrl").hidden) {
+                shareData.url = url;
+            }
+            navigator.share(shareData).catch(function (error) {
                 if (!error || error.name !== "AbortError") {
                     copyResult();
                 }
@@ -6057,7 +6075,7 @@
             return;
         }
         if (
-            (e.target && e.target.closest && e.target.closest("[data-pad-dir]")) ||
+            (e.target && e.target.closest && e.target.closest("#dpad")) ||
             swipe ||
             anyOverlayOpen() ||
             screen !== "play"
@@ -6074,7 +6092,7 @@
     });
 
     touchZone.addEventListener("touchstart", function (e) {
-        if (e.target && e.target.closest && e.target.closest("[data-pad-dir]")) {
+        if (e.target && e.target.closest && e.target.closest("#dpad")) {
             return;
         }
         var t = findChangedTouch(e.changedTouches, null);
@@ -6245,6 +6263,11 @@
             resetPadPointer();
         });
     });
+
+    dpadEl.addEventListener("touchstart", function (e) {
+        // Keep touches that start on the D-pad out of the touchZone swipe tracker.
+        e.stopPropagation();
+    }, { passive: true });
 
     dpadEl.querySelectorAll("[data-pad-dir]").forEach(function (btn) {
         btn.addEventListener("click", function (e) {

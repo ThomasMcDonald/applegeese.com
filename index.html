@@ -53,8 +53,8 @@
             content="Goose Game — grow the longest neck in an apple orchard"
         />
 
-        <link rel="stylesheet" href="assets/goose/app.css?v=6f9213e0ed" />
-        <script src="assets/goose/app.js?v=d0ff5eae8b" defer></script>
+        <link rel="stylesheet" href="assets/goose/app.css?v=a2da85df84" />
+        <script src="assets/goose/app.js?v=950451a36c" defer></script>
     </head>
 
     <body>
@@ -267,7 +267,7 @@
                             class="mode-subtitle"
                             id="modeSubtitle"
                             aria-live="polite"
-                        >walls end the run</div>
+                        ><span class="mode-subtitle-text" id="modeSubtitleText">walls end the run</span></div>
                     </div>
 
                     <div class="stats rise">
@@ -276,21 +276,25 @@
                             <b id="todayVal">0</b> today ·
                             <b id="streakVal">0</b> streak
                         </div>
-                        <div
-                            class="week"
-                            id="week"
-                            aria-label="Last 7 days"
-                        ></div>
-                        <div class="daily-strip" id="dailyStrip" hidden>
+                        <div class="streak-slot" id="streakSlot">
                             <div
-                                class="daily-dots"
-                                id="dailyDots"
-                                aria-label="Last 7 UTC days"
+                                class="week"
+                                id="week"
+                                aria-label="Last 7 days"
                             ></div>
-                            <span class="daily-streak-label" id="dailyStreakLabel">0d streak</span>
+                            <div class="daily-strip slot-hidden" id="dailyStrip" aria-hidden="true">
+                                <div
+                                    class="daily-dots"
+                                    id="dailyDots"
+                                    aria-label="Last 7 UTC days"
+                                ></div>
+                                <span class="daily-streak-label" id="dailyStreakLabel" hidden>0d streak</span>
+                            </div>
                         </div>
                         <div class="hint" id="hint" hidden>walls end the run</div>
-                        <div class="target-pill" id="menuTarget" hidden></div>
+                        <div class="menu-target-slot" id="menuTargetSlot">
+                            <div class="target-pill slot-hidden" id="menuTarget"></div>
+                        </div>
                     </div>
 
                     <div class="toggles rise">
@@ -301,7 +305,7 @@
                             aria-pressed="false"
                             aria-label="Ghost off"
                         >
-                            <span class="toggle-text">ghost off</span>
+                            <span class="toggle-text">ghost</span><i class="toggle-dot" aria-hidden="true"></i>
                         </button>
                         <button
                             type="button"
@@ -310,7 +314,7 @@
                             aria-pressed="false"
                             aria-label="Music off"
                         >
-                            <span class="toggle-text">music off</span>
+                            <span class="toggle-text">music</span><i class="toggle-dot" aria-hidden="true"></i>
                         </button>
                         <button
                             type="button"
@@ -319,7 +323,7 @@
                             aria-pressed="true"
                             aria-label="Sound effects on"
                         >
-                            <span class="toggle-text">sfx on</span>
+                            <span class="toggle-text">sfx</span><i class="toggle-dot" aria-hidden="true"></i>
                         </button>
                         <button
                             type="button"
@@ -328,11 +332,11 @@
                             aria-pressed="false"
                             aria-label="Touch pad off"
                         >
-                            <span class="toggle-text">pad off</span>
+                            <span class="toggle-text">pad</span><i class="toggle-dot" aria-hidden="true"></i>
                         </button>
                     </div>
 
-                    <div class="modifier-toggles rise" id="modifierToggles">
+                    <div class="modifier-toggles modifiers-off rise" id="modifierToggles" aria-hidden="false">
                         <button
                             type="button"
                             class="modifier-pill"

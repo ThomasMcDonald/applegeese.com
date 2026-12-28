@@ -1,12 +1,12 @@
 const CACHE_PREFIX = "applegeese-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v9";
+const CACHE_NAME = CACHE_PREFIX + "shell-v10";
 const SHELL = [
     "/",
     "/index.html",
     "/favicon.svg",
     "/manifest.webmanifest",
-    "/assets/goose/app.css",
-    "/assets/goose/app.js"
+    "/assets/goose/app.css?v=a2da85df84",
+    "/assets/goose/app.js?v=950451a36c"
 ];
 
 self.addEventListener("install", (event) => {
@@ -27,17 +27,37 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
+    let hadLegacyCache = false;
     event.waitUntil(
-        caches.keys().then((keys) =>
-            Promise.all(
-                keys.map((key) => {
-                    if (key.indexOf(CACHE_PREFIX) === 0 && key !== CACHE_NAME) {
-                        return caches.delete(key);
-                    }
-                    return undefined;
-                })
+        caches.keys()
+            .then((keys) =>
+                Promise.all(
+                    keys.map((key) => {
+                        if (key.indexOf(CACHE_PREFIX) === 0 && key !== CACHE_NAME) {
+                            hadLegacyCache = true;
+                            return caches.delete(key);
+                        }
+                        return undefined;
+                    })
+                )
             )
-        ).then(() => self.clients.claim())
+            .then(() => self.clients.claim())
+            .then(() => (hadLegacyCache ? self.clients.matchAll({ type: "window" }) : []))
+            .then((clients) =>
+                Promise.all(
+                    clients.map((client) => {
+                        try {
+                            if (new URL(client.url).origin !== self.location.origin) {
+                                return Promise.resolve();
+                            }
+                            // Upgrade-only one-time reload so clients on old cached JS pick up the new shell.
+                            return client.navigate(client.url).catch(() => undefined);
+                        } catch (error) {
+                            return Promise.resolve();
+                        }
+                    })
+                )
+            )
     );
 });
 
@@ -83,7 +103,7 @@ self.addEventListener("fetch", (event) => {
     // Stale-while-revalidate for static assets and icons.
     event.respondWith(
         caches.open(CACHE_NAME).then((cache) =>
-            cache.match(request, { ignoreSearch: true }).then((cached) => {
+            cache.match(request).then((cached) => {
                 const network = fetch(request).then((response) => {
                     if (response && response.ok && response.status !== 206 && response.type !== "opaque") {
                         cache.put(request, response.clone()).catch(() => undefined);
