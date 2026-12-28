@@ -1,0 +1,44 @@
+assets/goose/app.js
+  s_197942c8df9d77::t_37f7d1f217a18a 3987-3995
+  s_197942c8df9d77::t_b650d3bf615775 500-501
+  s_197942c8df9d77::t_46c71ea091a913 244
+  s_197942c8df9d77::t_15890d1c472b41 360-363
+  s_197942c8df9d77::t_9d2c40e8472f80 2799
+  s_197942c8df9d77::t_f4bcbc5d5dc108 370
+  s_197942c8df9d77::t_b14dbba1448186 3111,3117
+  s_197942c8df9d77::t_1e551602cc60a0 3648
+  s_197942c8df9d77::t_08bc62a978f8a1 540
+  s_197942c8df9d77::t_811cb488a85590 3816
+  s_197942c8df9d77::t_f05c5c4c1c408e 3937
+  s_197942c8df9d77::t_4bdfc68e41c2b4 4171-4175,4180-4181,4188,4191-4198
+  s_197942c8df9d77::t_f8bc5ceaf0ef1c 4056-4059,4061-4063,4066-4073,4082-4086
+  s_197942c8df9d77::t_f7b43a57db8587 4329
+  s_197942c8df9d77::t_79ce62f4e03763 4588
+  s_197942c8df9d77::t_db41f8a510baf3 255-256,258
+  s_197942c8df9d77::t_4908c31b398bae 238
+  s_197942c8df9d77::t_d3550fe79065b8 5168
+  s_197942c8df9d77::t_0ec761c2824a4a 4740,4743-4745
+  s_197942c8df9d77::t_66fe2c62c5001b 3122
+sw.js
+  s_197942c8df9d77::t_76cdfb8dc3bcf8 2,8-9
+index.html
+  s_197942c8df9d77::t_65abc988951edb 56-57
+assets/goose/app.css
+  s_197942c8df9d77::t_c0ba9fcd38a23a 2102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "149ed7bbb45ae53155793bf1e0c20b5f6f297f7c",
+  "prompts": {},
+  "sessions": {
+    "s_197942c8df9d77": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4473a2e0ffeLjddnk4ZfhLPOa",
+        "model": "kimi-k3.2-flash"
+      },
+      "human_author": "ThomasMcDonald <thomasmcdonald1996@gmail.com>"
+    }
+  }
+}
