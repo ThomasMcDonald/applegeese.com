@@ -1,0 +1,101 @@
+const CACHE_PREFIX = "applegeese-";
+const CACHE_NAME = CACHE_PREFIX + "shell-v9";
+const SHELL = [
+    "/",
+    "/index.html",
+    "/favicon.svg",
+    "/manifest.webmanifest",
+    "/assets/goose/app.css",
+    "/assets/goose/app.js"
+];
+
+self.addEventListener("install", (event) => {
+    event.waitUntil(
+        caches.open(CACHE_NAME).then((cache) =>
+            Promise.all(
+                SHELL.map((path) =>
+                    fetch(new Request(path, { cache: "reload" })).then((response) => {
+                        if (response && response.ok && response.status !== 206) {
+                            return cache.put(path, response).catch(() => undefined);
+                        }
+                        return undefined;
+                    })
+                )
+            )
+        ).then(() => self.skipWaiting())
+    );
+});
+
+self.addEventListener("activate", (event) => {
+    event.waitUntil(
+        caches.keys().then((keys) =>
+            Promise.all(
+                keys.map((key) => {
+                    if (key.indexOf(CACHE_PREFIX) === 0 && key !== CACHE_NAME) {
+                        return caches.delete(key);
+                    }
+                    return undefined;
+                })
+            )
+        ).then(() => self.clients.claim())
+    );
+});
+
+self.addEventListener("fetch", (event) => {
+    const request = event.request;
+    if (request.method !== "GET") {
+        return;
+    }
+
+    const url = new URL(request.url);
+    if (url.origin !== self.location.origin) {
+        return;
+    }
+
+    const accept = request.headers.get("accept") || "";
+    const isHtml =
+        request.mode === "navigate" ||
+        accept.indexOf("text/html") !== -1 ||
+        url.pathname === "/" ||
+        url.pathname.endsWith("/") ||
+        url.pathname.endsWith(".html");
+
+    if (isHtml) {
+        event.respondWith(
+            fetch(request).then((response) => {
+                if (response && response.ok) {
+                    const copy = response.clone();
+                    const canonicalPath = url.pathname === "/index.html" ? "/index.html" : "/";
+                    caches.open(CACHE_NAME).then((cache) =>
+                        cache.put(canonicalPath, copy).catch(() => undefined)
+                    ).catch(() => undefined);
+                }
+                return response;
+            }).catch(() =>
+                caches.match(url.pathname === "/index.html" ? "/index.html" : "/").then((hit) =>
+                    hit || caches.match("/index.html")
+                )
+            )
+        );
+        return;
+    }
+
+    // Stale-while-revalidate for static assets and icons.
+    event.respondWith(
+        caches.open(CACHE_NAME).then((cache) =>
+            cache.match(request, { ignoreSearch: true }).then((cached) => {
+                const network = fetch(request).then((response) => {
+                    if (response && response.ok && response.status !== 206 && response.type !== "opaque") {
+                        cache.put(request, response.clone()).catch(() => undefined);
+                    }
+                    return response;
+                }).catch(() => null);
+
+                if (cached) {
+                    return cached;
+                }
+                return network.then((response) => response || Response.error());
+            })
+        )
+    );
+});

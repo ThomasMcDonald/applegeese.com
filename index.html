@@ -6,7 +6,7 @@
             name="viewport"
             content="width=device-width, initial-scale=1.0, viewport-fit=cover"
         />
-        <title>Goose Game — AppleGeese</title>
+        <title>applegeese</title>
         <meta
             name="description"
             content="Play Goose Game on AppleGeese — eat apples, grow the longest neck, and chase high scores in this goose-themed snake game."
@@ -16,8 +16,10 @@
         <meta name="color-scheme" content="dark light" />
 
         <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+        <link rel="apple-touch-icon" href="assets/goose/icon-192.png" />
+        <link rel="manifest" href="manifest.webmanifest" />
 
-        <meta property="og:title" content="Goose Game — AppleGeese" />
+        <meta property="og:title" content="applegeese" />
         <meta
             property="og:description"
             content="Eat apples, grow the longest neck, and chase high scores in this goose-themed snake game."
@@ -37,7 +39,7 @@
         />
 
         <meta name="twitter:card" content="summary_large_image" />
-        <meta name="twitter:title" content="Goose Game — AppleGeese" />
+        <meta name="twitter:title" content="applegeese" />
         <meta
             name="twitter:description"
             content="Eat apples, grow the longest neck, and chase high scores in this goose-themed snake game."
@@ -51,8 +53,8 @@
             content="Goose Game — grow the longest neck in an apple orchard"
         />
 
-        <link rel="stylesheet" href="assets/goose/app.css?v=69caa7f8a3" />
-        <script src="assets/goose/app.js?v=e60ab11b91" defer></script>
+        <link rel="stylesheet" href="assets/goose/app.css?v=eed65e63c3" />
+        <script src="assets/goose/app.js?v=1693a4b6ba" defer></script>
     </head>
 
     <body>
@@ -139,10 +141,40 @@
                 </button>
                 <button
                     type="button"
+                    class="icon-btn corner style-corner style-trigger"
+                    id="menuStyleBtn"
+                    data-style-trigger
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    aria-controls="styleMenu"
+                    aria-label="Goose style: classic"
+                    title="Goose style"
+                >
+                    <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 16 16"
+                        aria-hidden="true"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                    >
+                        <rect x="2.5" y="2.5" width="4.5" height="4.5" />
+                        <rect x="9" y="2.5" width="4.5" height="4.5" />
+                        <rect x="5.75" y="9" width="4.5" height="4.5" />
+                    </svg>
+                    <span class="style-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                </button>
+                <button
+                    type="button"
                     class="icon-btn corner palette palette-btn rise"
-                    data-cycle-scheme
-                    aria-label="Colour scheme: Blood. Switch to Rosé Pine"
-                    title="Colour scheme: Blood"
+                    id="menuPaletteBtn"
+                    data-palette-trigger
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    aria-controls="schemeMenu"
+                    aria-label="Colour scheme: Blood"
+                    title="Colour scheme"
                 >
                     <svg
                         width="16"
@@ -164,31 +196,42 @@
                 <div class="menu-col">
                     <h2 class="title rise"><span>goose</span> game</h2>
 
-                    <div class="tabs rise" role="group" aria-label="Choose a mode">
-                        <button
-                            type="button"
-                            class="tab"
-                            data-mode="classic"
-                            aria-pressed="true"
-                        >
-                            classic
-                        </button>
-                        <button
-                            type="button"
-                            class="tab"
-                            data-mode="wrapped"
-                            aria-pressed="false"
-                        >
-                            wrapped
-                        </button>
-                        <button
-                            type="button"
-                            class="tab"
-                            data-mode="timed"
-                            aria-pressed="false"
-                        >
-                            timed
-                        </button>
+                    <div class="tabs-group rise">
+                        <div class="tabs" role="group" aria-label="Choose a mode">
+                            <button
+                                type="button"
+                                class="tab"
+                                data-mode="classic"
+                                aria-pressed="true"
+                            >
+                                classic
+                            </button>
+                            <button
+                                type="button"
+                                class="tab"
+                                data-mode="wrapped"
+                                aria-pressed="false"
+                            >
+                                wrapped
+                            </button>
+                            <button
+                                type="button"
+                                class="tab"
+                                data-mode="timed"
+                                aria-pressed="false"
+                            >
+                                timed
+                            </button>
+                            <button
+                                type="button"
+                                class="tab"
+                                data-mode="daily"
+                                aria-pressed="false"
+                            >
+                                daily
+                            </button>
+                        </div>
+                        <div class="daily-subtitle" id="dailySubtitle" hidden></div>
                     </div>
 
                     <div class="stats rise">
@@ -202,7 +245,16 @@
                             id="week"
                             aria-label="Last 7 days"
                         ></div>
+                        <div class="daily-strip" id="dailyStrip" hidden>
+                            <div
+                                class="daily-dots"
+                                id="dailyDots"
+                                aria-label="Last 7 UTC days"
+                            ></div>
+                            <span class="daily-streak-label" id="dailyStreakLabel">0d streak</span>
+                        </div>
                         <div class="hint" id="hint">walls end the run</div>
+                        <div class="target-pill" id="menuTarget" hidden></div>
                     </div>
 
                     <div class="toggles rise">
@@ -219,10 +271,10 @@
                             type="button"
                             class="quiet"
                             id="musicToggle"
-                            aria-pressed="true"
-                            aria-label="Music on"
+                            aria-pressed="false"
+                            aria-label="Music off"
                         >
-                            <span class="toggle-text">music on</span>
+                            <span class="toggle-text">music off</span>
                         </button>
                         <button
                             type="button"
@@ -232,6 +284,15 @@
                             aria-label="Sound effects on"
                         >
                             <span class="toggle-text">sfx on</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="quiet"
+                            id="padToggle"
+                            aria-pressed="false"
+                            aria-label="Touch pad off"
+                        >
+                            <span class="toggle-text">pad off</span>
                         </button>
                     </div>
 
@@ -270,7 +331,10 @@
                         <div class="hud-metrics">
                             <span class="metric score" id="scoreMetric">
                                 <small>score</small>
-                                <b id="scoreVal">0</b>
+                                <span class="score-row">
+                                    <b id="scoreVal">0</b>
+                                    <span class="combo-val" id="comboVal" hidden>×2</span>
+                                </span>
                             </span>
                             <span class="metric">
                                 <small>best</small>
@@ -289,11 +353,33 @@
                     <div class="hud-actions">
                         <button
                             type="button"
+                            class="icon-btn honk-btn"
+                            id="honkBtn"
+                            aria-label="Honk (H)"
+                            title="Honk (H)"
+                        >
+                            <svg
+                                width="16"
+                                height="16"
+                                viewBox="0 0 16 16"
+                                aria-hidden="true"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.5"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            >
+                                <path d="M2.5 8 11.5 4v8L2.5 8z" />
+                                <path d="M11.5 6.2 14 5.2M11.5 9.8 14 10.8" />
+                            </svg>
+                        </button>
+                        <button
+                            type="button"
                             class="icon-btn"
                             id="hudMusic"
-                            aria-pressed="true"
-                            aria-label="Music on"
-                            title="Music on"
+                            aria-pressed="false"
+                            aria-label="Music off"
+                            title="Music off"
                         ></button>
                         <button
                             type="button"
@@ -313,10 +399,40 @@
                         ></button>
                         <button
                             type="button"
+                            class="icon-btn style-btn style-trigger"
+                            id="hudStyleBtn"
+                            data-style-trigger
+                            aria-haspopup="menu"
+                            aria-expanded="false"
+                            aria-controls="styleMenu"
+                            aria-label="Goose style: classic"
+                            title="Goose style"
+                        >
+                            <svg
+                                width="14"
+                                height="14"
+                                viewBox="0 0 16 16"
+                                aria-hidden="true"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.5"
+                            >
+                                <rect x="2.5" y="2.5" width="4.5" height="4.5" />
+                                <rect x="9" y="2.5" width="4.5" height="4.5" />
+                                <rect x="5.75" y="9" width="4.5" height="4.5" />
+                            </svg>
+                            <span class="style-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                        </button>
+                        <button
+                            type="button"
                             class="icon-btn palette-btn"
-                            data-cycle-scheme
-                            aria-label="Colour scheme: Blood. Switch to Rosé Pine"
-                            title="Colour scheme: Blood"
+                            id="hudPaletteBtn"
+                            data-palette-trigger
+                            aria-haspopup="menu"
+                            aria-expanded="false"
+                            aria-controls="schemeMenu"
+                            aria-label="Colour scheme: Blood"
+                            title="Colour scheme"
                         ></button>
                     </div>
                 </div>
@@ -328,94 +444,78 @@
                             role="img"
                             aria-label="Goose Game board"
                         ></canvas>
+                        <div class="hud-status-stack" id="hudStatusStack" hidden>
+                            <span class="ghost-status" id="ghostStatus" hidden></span>
+                            <span class="target-pill hud-target" id="hudTarget" hidden></span>
+                        </div>
                         <div id="paused" hidden>
                             <span>paused</span>
                             <small id="pauseHint">space to resume</small>
                         </div>
                     </div>
                 </div>
+                <div class="dpad" id="dpad" role="group" aria-label="Directional pad" hidden>
+                    <button type="button" class="dpad-btn dpad-up" data-pad-dir="up" aria-label="Turn up">
+                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10 8 5.5 12.5 10" /></svg>
+                    </button>
+                    <button type="button" class="dpad-btn dpad-left" data-pad-dir="left" aria-label="Turn left">
+                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>
+                    </button>
+                    <span class="dpad-center" aria-hidden="true"></span>
+                    <button type="button" class="dpad-btn dpad-right" data-pad-dir="right" aria-label="Turn right">
+                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>
+                    </button>
+                    <button type="button" class="dpad-btn dpad-down" data-pad-dir="down" aria-label="Turn down">
+                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 6 4.5 4.5L12.5 6" /></svg>
+                    </button>
+                </div>
             </section>
 
             <section id="over" class="view" aria-label="Game over" hidden>
                 <div class="over-inner">
                     <div class="label" id="overLabel">game over</div>
-                    <div id="finalScore" class="final-score">0</div>
-                    <div id="overLine" class="over-line"></div>
-                    <button type="button" class="primary" id="againBtn">
-                        play again
-                    </button>
-                    <div class="shares">
-                        <button
-                            type="button"
-                            class="icon-btn share-btn"
-                            id="shareBtn"
-                            aria-label="Share score"
-                            title="Share score"
-                        >
-                            <svg
-                                width="18"
-                                height="18"
-                                viewBox="0 0 18 18"
-                                aria-hidden="true"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="1.5"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            >
-                                <circle cx="13.5" cy="3.75" r="1.75" />
-                                <circle cx="4.25" cy="9" r="1.75" />
-                                <circle cx="13.5" cy="14.25" r="1.75" />
-                                <path d="m5.8 8.1 6-4.1M5.8 9.9l6 4.1" />
-                            </svg>
-                        </button>
-                        <a
-                            class="icon-btn share-btn"
-                            id="xLink"
-                            href="https://twitter.com/intent/tweet"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label="Share on X"
-                            title="Share on X"
-                        >
-                            <svg
-                                width="17"
-                                height="17"
-                                viewBox="0 0 24 24"
-                                aria-hidden="true"
-                                fill="currentColor"
-                            >
-                                <path
-                                    d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"
-                                />
-                            </svg>
-                        </a>
-                        <a
-                            class="icon-btn share-btn"
-                            id="bskyLink"
-                            href="https://bsky.app/intent/compose"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label="Share on Bluesky"
-                            title="Share on Bluesky"
-                        >
-                            <svg
-                                width="18"
-                                height="18"
-                                viewBox="0 0 24 24"
-                                aria-hidden="true"
-                                fill="currentColor"
-                            >
-                                <path
-                                    d="M12 10.8c-1.087-2.114-4.046-6.053-6.798-7.995C2.566.944 1.561 1.266.902 1.565.139 1.908 0 3.08 0 3.768c0 .69.378 5.65.624 6.479.815 2.736 3.772 3.646 6.478 3.348-3.932.595-4.946 2.555-2.798 4.548 4.932 4.522 6.796-1.955 7.696-3.358.9 1.403 2.764 7.88 7.696 3.358 2.148-1.993 1.134-3.953-2.798-4.548 2.706.298 5.663-.612 6.478-3.348.246-.828.624-5.79.624-6.478 0-.69-.139-1.861-.902-2.206-.659-.298-1.664-.62-4.3 1.24C16.046 4.748 13.087 8.687 12 10.8Z"
-                                />
-                            </svg>
-                        </a>
+                    <div class="over-challenge" id="overChallenge" hidden></div>
+                    <div class="share-card" id="shareCard" aria-label="Run summary card">
+                        <div class="share-card-head" id="shareCardHead">applegeese · classic</div>
+                        <div class="share-card-stats" id="shareCardStats">
+                            score 0 · neck 1 · golden 0
+                        </div>
+                        <div class="emoji-grid" id="shareGrid" aria-hidden="true"></div>
+                        <div class="share-url" id="shareUrl">
+                            https://applegeese.com/?mode=classic&amp;beat=0
+                        </div>
+                    </div>
+                    <div class="over-unlock" id="overUnlock" hidden></div>
+                    <div class="share-actions">
+                        <button type="button" class="share-action" id="copyResultBtn">copy result</button>
+                        <button type="button" class="share-action" id="shareBtn">share</button>
+                        <button type="button" class="share-action" id="xBtn">x</button>
+                        <button type="button" class="share-action" id="bskyBtn">bluesky</button>
                     </div>
                     <div id="shareNote" aria-live="polite"></div>
-                    <a href="/" class="quiet menu-link" id="menuLink">menu</a>
+                    <div class="over-footer">
+                        <button type="button" class="primary again-btn" id="againBtn">
+                            play again
+                        </button>
+                        <a href="/" class="quiet menu-link" id="menuLink">menu</a>
+                    </div>
                 </div>
             </section>
+
+            <div
+                id="schemeMenu"
+                class="scheme-dropdown"
+                role="menu"
+                aria-label="Colour scheme"
+                hidden
+            ></div>
+            <div
+                id="styleMenu"
+                class="scheme-dropdown style-dropdown"
+                role="menu"
+                aria-label="Goose style"
+                hidden
+            ></div>
         </main>
     </body>
 </html>
