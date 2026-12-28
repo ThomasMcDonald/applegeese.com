@@ -1,0 +1,21 @@
+sw.js
+  s_197942c8df9d77::t_682f166cdc6dc4 38,47-48,54-59,61-65
+  s_197942c8df9d77::t_f5f461845f9a20 2
+  s_197942c8df9d77::t_7de9ceffada6ec 31-37,39-40,42-46,49-53,66-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8bd63dda1a00a1038d0e37ffdadd5274a20f4815",
+  "prompts": {},
+  "sessions": {
+    "s_197942c8df9d77": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4473a2e0ffeLjddnk4ZfhLPOa",
+        "model": "kimi-k3.2-flash"
+      },
+      "human_author": "ThomasMcDonald <thomasmcdonald1996@gmail.com>"
+    }
+  }
+}
