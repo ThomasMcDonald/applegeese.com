@@ -3839,3 +3839,12 @@ a {
         font-size: 8px;
     }
 }
+
+/* Subtle tempo-up HUD tick */
+.tempo-status {
+    color: var(--text);
+    border-color: var(--hairline);
+    background: var(--surface);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.06em;
+}

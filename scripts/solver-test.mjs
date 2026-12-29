@@ -12,6 +12,7 @@ import {
     DIRS,
     OPPOSITE,
     createSim,
+    rulesVersionForBoardDay,
     stepSim,
     replay,
     encodeGhostToken
@@ -121,7 +122,8 @@ async function main() {
     const issuedAt = startData.issuedAt || Date.now();
 
     // 2. Simulate BFS solver locally to collect exact turn inputs.
-    const sim = createSim({ mode, day });
+    const runRulesVersion = rulesVersionForBoardDay(mode, day);
+    const sim = createSim({ mode, day, rulesVersion: runRulesVersion });
     const inputs = [];
     let lastAppliedDir = sim.dir;
     while (!sim.over && sim.ticks < 20000) {
@@ -141,7 +143,7 @@ async function main() {
         while (!sim.over && sim.ticks < 24000) stepSim(sim, null);
     }
 
-    const rep = replay({ mode, day, inputs });
+    const rep = replay({ mode, day, inputs, rulesVersion: runRulesVersion });
     if (!rep.ok) {
         throw new Error("local solver replay failed: " + rep.reason);
     }
@@ -167,6 +169,7 @@ async function main() {
             player,
             ticket,
             inputs,
+            rulesVersion: runRulesVersion,
             turnstile: turnstileToken
         })
     });

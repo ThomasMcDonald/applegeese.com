@@ -8,6 +8,8 @@ import {
     createSim,
     stepSim,
     replay,
+    rulesVersionForBoardDay,
+    RULES_VERSION,
     wouldCollide,
     encodeGhostToken,
     decodeGhostToken
@@ -739,7 +741,9 @@ import { createMusicEngine, MOODS } from "./music.js";
                     linkGhostDay = mode === "daily" ? dailyDay : null;
                     linkGhostMode = mode;
                     linkGhostBeat = challengeTarget;
-                    linkGhostSession = true;
+                    var linkBoardDay = mode === "daily" ? dailyDay : utcDayKey(0);
+                    var linkRunRv = (mode === "daily" || mode === "sprint") ? rulesVersionForBoardDay(mode, linkBoardDay) : RULES_VERSION;
+                    linkGhostSession = decodedGhost.rulesVersion === linkRunRv;
                     if (!initialSessionDim) initialSessionDim = "ghost-link";
                     if (!activeRaceSource) activeRaceSource = "rival";
                     // Session-only challenge ghost: never overwrite the saved ghost preference.
@@ -2565,6 +2569,7 @@ import { createMusicEngine, MOODS } from "./music.js";
         stack.hidden =
             $("hudTarget").hidden &&
             $("ghostStatus").hidden &&
+            ($("tempoStatus") ? $("tempoStatus").hidden : true) &&
             $("curseStatus").hidden &&
             $("unlockStatus").hidden;
     }
@@ -2609,6 +2614,7 @@ import { createMusicEngine, MOODS } from "./music.js";
             if (scoreValue > beforeBest && scoreValue > 0 && g) {
                 store.set(DAILY_GHOST_PREFIX + dailyDay, JSON.stringify({
                     grid: GRID,
+                    rulesVersion: g.rulesVersion || RULES_VERSION,
                     score: scoreValue,
                     token: encodeGhostToken(g)
                 }));
@@ -2638,6 +2644,7 @@ import { createMusicEngine, MOODS } from "./music.js";
             if (scoreValue > 0 && g) {
                 store.set(BEST_GHOST_PREFIX + mode, JSON.stringify({
                     grid: GRID,
+                    rulesVersion: g.rulesVersion || RULES_VERSION,
                     score: scoreValue,
                     token: encodeGhostToken(g)
                 }));
@@ -2954,11 +2961,15 @@ import { createMusicEngine, MOODS } from "./music.js";
         return pointsFitGrid(saved.path);
     }
 
-    function selectGhostTokenForRun() {
+    function selectGhostTokenForRun(runRulesVersion) {
+        var wantRv = runRulesVersion || RULES_VERSION;
         if (!isGhostEnabled()) {
             return null;
         }
         if (isGhostSessionActive()) {
+            if (!linkGhostData || linkGhostData.rulesVersion !== wantRv) {
+                return null; // Ghost version differs from run: fall back to no ghost
+            }
             return {
                 decoded: linkGhostData,
                 score: mode === "sprint" ? 0 : (linkGhostBeat || challengeTarget || 0),
@@ -2977,7 +2988,8 @@ import { createMusicEngine, MOODS } from "./music.js";
                     return null;
                 }
                 var decD = decodeGhostToken(parsedD.token);
-                return isDecodedGhostUsable(decD)
+                if (parsedD.rulesVersion !== undefined && parsedD.rulesVersion !== wantRv) return null;
+                return isDecodedGhostUsable(decD) && decD.rulesVersion === wantRv
                     ? { decoded: decD, score: Number(parsedD.score) || 0 }
                     : null;
             } catch (error) {
@@ -2994,7 +3006,8 @@ import { createMusicEngine, MOODS } from "./music.js";
                 return null;
             }
             var dec = decodeGhostToken(parsed.token);
-            return isDecodedGhostUsable(dec)
+            if (parsed.rulesVersion !== undefined && parsed.rulesVersion !== wantRv) return null;
+            return isDecodedGhostUsable(dec) && dec.rulesVersion === wantRv
                 ? {
                     decoded: dec,
                     score: Number(parsed.score) || 0,
@@ -3007,8 +3020,11 @@ import { createMusicEngine, MOODS } from "./music.js";
         }
     }
 
-    function makeGhostReplayState(pick, runMode) {
+    function makeGhostReplayState(pick, runMode, runRulesVersion) {
         if (!pick || !isDecodedGhostUsable(pick.decoded)) {
+            return null;
+        }
+        if (runRulesVersion && pick.decoded.rulesVersion !== runRulesVersion) {
             return null;
         }
         var track = buildGhostTrack(
@@ -3068,11 +3084,13 @@ import { createMusicEngine, MOODS } from "./music.js";
 
     function makeGame() {
         var seedDay = activeRaceSeedDay || (mode === "daily" ? dailyDay : utcDayKey(0));
-        var g = createSim({ mode: mode, day: seedDay });
+        var runRulesVersion = (mode === "daily" || mode === "sprint") ? rulesVersionForBoardDay(mode, seedDay) : RULES_VERSION;
+        var g = createSim({ mode: mode, day: seedDay, rulesVersion: runRulesVersion });
         // Client-only presentation / profile fields (never read by sim.js stepSim).
         g.honkFlashMs = 0;
         g.shieldFlashMs = 0;
         g.onBeatEats = 0;
+        g.tempoUpCount = 0;
         g.particles = [];
         g.shockwaves = [];
         g.newUnlocks = [];
@@ -3080,7 +3098,7 @@ import { createMusicEngine, MOODS } from "./music.js";
         g.noticesFinalized = false;
         g.sharedGhostRun = false;
         g.sharedChallengeRecorded = false;
-        g.ghostReplay = mode === "chaos" ? null : makeGhostReplayState(selectGhostTokenForRun(), mode);
+        g.ghostReplay = mode === "chaos" ? null : makeGhostReplayState(selectGhostTokenForRun(runRulesVersion), mode, runRulesVersion);
         g.sharedGhostRun = Boolean(g.ghostReplay && g.ghostReplay.shared);
         return g;
     }
@@ -3325,6 +3343,20 @@ import { createMusicEngine, MOODS } from "./music.js";
                 });
                 playBaitCrunch();
                 showCursePop("rotten bait · -3 neck");
+            } else if (ev.type === "tempoUp") {
+                g.tempoUpCount = (g.tempoUpCount || 0) + 1;
+                var tStatus = $("tempoStatus");
+                if (tStatus) {
+                    window.clearTimeout(tempoTickTimer);
+                    setText(tStatus, "tempo up");
+                    tStatus.setAttribute("data-tier", String(ev.tier));
+                    setHidden(tStatus, false);
+                    syncStatusStackVisibility();
+                    tempoTickTimer = window.setTimeout(function () {
+                        setHidden(tStatus, true);
+                        syncStatusStackVisibility();
+                    }, 1200);
+                }
             } else if (ev.type === "power") {
                 spawnBurst(g, ev.x + 0.5, ev.y + 0.5, "accent", 16);
                 playSfx("power");
@@ -3579,6 +3611,7 @@ import { createMusicEngine, MOODS } from "./music.js";
     var overRevealSeq = 0;
     var overRevealTimer = 0;
     var cursePopTimer = 0;
+    var tempoTickTimer = 0;
     var hudNoticeTimer = 0;
     var lastMultSegs = -1;
 
@@ -5564,14 +5597,15 @@ import { createMusicEngine, MOODS } from "./music.js";
             visualBeatNext = now + 40;
         }
 
+        var beatQuarterMs = (game && game.stepIntervalMs ? game.stepIntervalMs : 100) * 4;
         var guard = 0;
         while (now >= visualBeatNext && guard < 2) {
             triggerBeatPulse();
-            visualBeatNext += KICK_INTERVAL_MS;
+            visualBeatNext += beatQuarterMs;
             guard++;
         }
-        if (now - visualBeatNext > KICK_INTERVAL_MS) {
-            visualBeatNext = now + KICK_INTERVAL_MS;
+        if (now - visualBeatNext > beatQuarterMs) {
+            visualBeatNext = now + beatQuarterMs;
         }
     }
 
@@ -5583,6 +5617,7 @@ import { createMusicEngine, MOODS } from "./music.js";
             saveLifetimeStats();
             store.set(BEST_GHOST_PREFIX + "sprint", JSON.stringify({
                 grid: GRID,
+                rulesVersion: g.rulesVersion || RULES_VERSION,
                 timeMs: timeMs,
                 score: g.score,
                 token: encodeGhostToken(g)
@@ -5607,6 +5642,8 @@ import { createMusicEngine, MOODS } from "./music.js";
         lastMultSegs = -1;
         window.clearTimeout(cursePopTimer);
         window.clearTimeout(hudNoticeTimer);
+        window.clearTimeout(tempoTickTimer);
+        setHidden($("tempoStatus"), true);
         hudNoticeQueue.length = 0;
         setHidden($("unlockStatus"), true);
         appEl.classList.remove("saber-blackout");
@@ -5667,7 +5704,7 @@ import { createMusicEngine, MOODS } from "./music.js";
         if (!g || !Array.isArray(g.inputs)) {
             return;
         }
-        var check = replay({ mode: g.mode, day: g.seedDay, inputs: g.inputs });
+        var check = replay({ mode: g.mode, day: g.seedDay, inputs: g.inputs, rulesVersion: g.rulesVersion });
         if (
             !check.ok ||
             check.score !== res.score ||
@@ -5713,6 +5750,7 @@ import { createMusicEngine, MOODS } from "./music.js";
             red: g.redEaten || 0,
             applesEaten: g.applesEaten || 0,
             mode: g.mode || mode,
+            rulesVersion: g.rulesVersion === 1 ? 1 : (g.rulesVersion === 2 ? 2 : RULES_VERSION),
             day: (g.mode || mode) === "daily" ? (g.seedDay || dailyDay) : null,
             runDay: g.seedDay || (g.mode === "daily" ? dailyDay : utcDayKey(0)),
             timeMs: timeMs,
@@ -5870,7 +5908,8 @@ import { createMusicEngine, MOODS } from "./music.js";
 
         // Only today/yesterday seeds are submittable; older days are unranked practice (no post bar).
         var runDay = result.runDay || (result.mode === "daily" ? result.day : utcDayKey(0));
-        var dayPostable = runDay === utcDayKey(0) || runDay === utcDayKey(-1);
+        var runBoardRv = rulesVersionForBoardDay(result.mode, runDay);
+        var dayPostable = runDay === utcDayKey(0) || runDay === utcDayKey(-1) || (runBoardRv === 2 && runDay === utcDayKey(1));
         var canPost = result.mode !== "chaos" && dayPostable && ((result.mode === "daily") || Boolean(result.sprintCompleted)) && !reviewSession;
         var ticketBlocked = canPost && runTicketEligibleForRun && runTicketFailed;
         if (ticketBlocked) {
@@ -6941,11 +6980,13 @@ import { createMusicEngine, MOODS } from "./music.js";
         challengeTarget = null;
         lastRunBeatTarget = false;
 
-        linkGhostData = decoded;
+        var raceRunRv = (data.mode === "daily" || data.mode === "sprint") ? rulesVersionForBoardDay(data.mode, data.day) : RULES_VERSION;
+        var ghostVersionMatches = Boolean(decoded && decoded.rulesVersion === raceRunRv);
+        linkGhostData = ghostVersionMatches ? decoded : null;
         linkGhostMode = data.mode;
         linkGhostDay = data.mode === "daily" ? data.day : null;
         linkGhostBeat = null;
-        linkGhostSession = true;
+        linkGhostSession = ghostVersionMatches;
         syncToggles();
         refreshMenu();
         startRun();
@@ -7623,11 +7664,12 @@ import { createMusicEngine, MOODS } from "./music.js";
         var seedDay = game && game.seedDay
             ? game.seedDay
             : (mode === "daily" ? dailyDay : utcDayKey(0));
+        var ticketBoardRv = rulesVersionForBoardDay(mode, seedDay);
         runTicketEligibleForRun = Boolean(
             !reviewSession &&
             mode !== "chaos" &&
             (mode === "daily" || mode === "sprint") &&
-            (seedDay === utcDayKey(0) || seedDay === utcDayKey(-1))
+            (seedDay === utcDayKey(0) || seedDay === utcDayKey(-1) || (ticketBoardRv === 2 && seedDay === utcDayKey(1)))
         );
         currentRunTicket = null;
         currentRunTicketPromise = null;
@@ -7643,7 +7685,7 @@ import { createMusicEngine, MOODS } from "./music.js";
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ mode: mode, day: seedDay, player: getPlayerId() })
+            body: JSON.stringify({ mode: mode, day: seedDay, rulesVersion: rulesVersionForBoardDay(mode, seedDay), player: getPlayerId() })
         }).then(function (res) {
             if (!res.ok) return null;
             return res.json().catch(function () { return null; });
@@ -7826,6 +7868,7 @@ import { createMusicEngine, MOODS } from "./music.js";
                     body: JSON.stringify({
                         mode: runMode,
                         day: postDay,
+                        rulesVersion: result.rulesVersion || 1,
                         tag: tag,
                         player: getPlayerId(),
                         ticket: ticketVal,

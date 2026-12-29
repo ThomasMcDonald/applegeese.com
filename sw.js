@@ -1,12 +1,12 @@
 const CACHE_PREFIX = "applegeese-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v25";
+const CACHE_NAME = CACHE_PREFIX + "shell-v26";
 const SHELL = [
     "/",
     "/index.html",
     "/favicon.svg",
     "/manifest.webmanifest",
-    "/assets/goose/app.css?v=8f0f4410b7",
-    "/assets/goose/app.js?v=9913219aa5",
+    "/assets/goose/app.css?v=23ec0e1613",
+    "/assets/goose/app.js?v=68e352e510",
     "/assets/goose/sim.js",
     "/assets/goose/music.js"
 ];

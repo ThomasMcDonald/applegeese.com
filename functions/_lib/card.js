@@ -243,8 +243,9 @@ function drawBoard(buf, path, apples, head) {
 
 // Reconstruct path + eaten apples from a stored ghost token via deterministic sim stepping.
 export function buildPathFromGhost(mode, day, token) {
-    const sim = createSim({ mode: mode, day: String(day || "") });
     const decoded = decodeGhostToken(token);
+    const ghostRulesVersion = decoded && (decoded.rulesVersion === 2 || decoded.rulesVersion === 1) ? decoded.rulesVersion : 1;
+    const sim = createSim({ mode: mode, day: String(day || ""), rulesVersion: ghostRulesVersion });
     if (!decoded) {
         return { path: sim.path.slice(), apples: [] };
     }

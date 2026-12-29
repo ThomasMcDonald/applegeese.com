@@ -12,7 +12,7 @@ import { isBlockedTagStatic, blockedTagQuery } from "../../_lib/blocklist.js";
 import { verifyTicket } from "../../_lib/tickets.js";
 import { scoreSuspicion, loadScoreBaseline, SUSPICION_CONFIG } from "../../_lib/suspicion.js";
 import { sendFlagAlert, cleanupUsedTickets } from "../../_lib/moderation.js";
-import { replay, encodeGhostToken } from "../../../assets/goose/sim.js";
+import { replay, encodeGhostToken, rulesVersionForBoardDay } from "../../../assets/goose/sim.js";
 
 const MAX_INPUTS = 6000;
 const MAX_POSTS_PER_DAY = 40;
@@ -38,7 +38,17 @@ function validShape(body) {
     if (!isRealDayString(body.day)) return false;
     const today = utcDay(0);
     const yesterday = utcDay(-1);
-    if (body.day !== today && body.day !== yesterday) return false;
+    const tomorrow = utcDay(1);
+    const boardRulesVersion = rulesVersionForBoardDay(body.mode, body.day);
+    const dayAllowed = body.day === today || body.day === yesterday || (body.day === tomorrow && boardRulesVersion === 2);
+    if (!dayAllowed) return false;
+    // Rules version: v1 boards before V2_CUTOVER_DAY only accept v1 runs (omitted rulesVersion = legacy v1 client);
+    // v2 boards on/after V2_CUTOVER_DAY only accept runs posted with rulesVersion === 2.
+    if (body.rulesVersion !== undefined && body.rulesVersion !== null && body.rulesVersion !== 1 && body.rulesVersion !== 2) {
+        return false;
+    }
+    const postedRulesVersion = body.rulesVersion === undefined || body.rulesVersion === null ? 1 : body.rulesVersion;
+    if (postedRulesVersion !== boardRulesVersion) return false;
     if (typeof body.tag !== "string" || !/^[A-Z0-9]{3}$/.test(body.tag)) return false;
     if (!isValidPlayerId(body.player)) return false;
     if (typeof body.ticket !== "string" || body.ticket.length < 20 || body.ticket.length > 1024) return false;
@@ -152,8 +162,9 @@ export async function onRequest(context) {
         return json({ ok: false, error: "verification failed" }, 403);
     }
 
-    // 6. Deterministic server replay (also computes suspicion features during replay).
-    const simResult = replay({ mode: body.mode, day: body.day, inputs: body.inputs });
+    // 6. Deterministic server replay using the rules version the run was posted with (validated to board cutover).
+    const rulesVersionVal = rulesVersionForBoardDay(body.mode, body.day);
+    const simResult = replay({ mode: body.mode, day: body.day, inputs: body.inputs, rulesVersion: rulesVersionVal });
     if (!simResult || !simResult.ok) {
         return json({ ok: false, error: "invalid run" }, 400);
     }
@@ -228,8 +239,8 @@ export async function onRequest(context) {
             const candidateId = randomId();
             try {
                 await env.DB.prepare(
-                    `INSERT INTO runs (id, mode, day, tag, score, time_ms, neck, ghost, ip_hash, player_hash, created_at, updated_at, suspicion, features, status)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    `INSERT INTO runs (id, mode, day, tag, score, time_ms, neck, ghost, ip_hash, player_hash, created_at, updated_at, suspicion, features, status, rules_version)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT(mode, day, player_hash) DO UPDATE SET
                          tag = excluded.tag,
                          score = excluded.score,
@@ -240,7 +251,8 @@ export async function onRequest(context) {
                          updated_at = excluded.updated_at,
                          suspicion = excluded.suspicion,
                          features = excluded.features,
-                         status = CASE WHEN runs.status = 'hidden' THEN 'hidden' ELSE excluded.status END`
+                         status = CASE WHEN runs.status = 'hidden' THEN 'hidden' ELSE excluded.status END,
+                         rules_version = excluded.rules_version`
                 ).bind(
                         candidateId,
                         body.mode,
@@ -256,7 +268,8 @@ export async function onRequest(context) {
                         nowMs,
                         sus.score,
                         featuresJson,
-                        status
+                        status,
+                        rulesVersionVal
                     ).run();
                 insertedId = candidateId;
             } catch (err) {
@@ -304,6 +317,7 @@ export async function onRequest(context) {
             return json({
                 ok: true,
                 status: "review",
+                rulesVersion: rulesVersionVal,
                 id: stored.id,
                 score: stored.score !== null ? Number(stored.score) : undefined,
                 timeMs: stored.time_ms !== null ? Number(stored.time_ms) : undefined
@@ -315,6 +329,7 @@ export async function onRequest(context) {
             return json({
                 ok: true,
                 rank: rank,
+                rulesVersion: rulesVersionVal,
                 id: stored.id,
                 score: Number(stored.score),
                 neck: Number(stored.neck),
@@ -324,6 +339,7 @@ export async function onRequest(context) {
         return json({
             ok: true,
             rank: rank,
+            rulesVersion: rulesVersionVal,
             id: stored.id,
             timeMs: Number(stored.time_ms),
             neck: Number(stored.neck),

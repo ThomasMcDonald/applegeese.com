@@ -21,6 +21,18 @@ const LEGACY_GHOST_GRID = 20;
 const B64_URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 export const SUPPORTED_MODES = ["classic", "daily", "wrapped", "timed", "sprint", "chaos"];
+export const RULES_VERSION = 2;
+// UTC day on which daily and sprint leaderboards switch from v1 rules to v2 rules.
+// Boards before this day (including the current UTC day on release) stay on v1 rules.
+export const V2_CUTOVER_DAY = "2026-12-30";
+export const SPEED_TIER_INTERVALS_MS = [100, 94, 88, 83, 79, 75, 71, 68];
+
+export function rulesVersionForBoardDay(mode, day) {
+    if (mode === "daily" || mode === "sprint") {
+        return String(day || "") >= V2_CUTOVER_DAY ? 2 : 1;
+    }
+    return RULES_VERSION;
+}
 
 export const CHAOS_GAMEPLAY_CURSES = ["speed", "wrapFlip", "extraApple", "driftApple", "mirror", "rottenBait"];
 export const CHAOS_VISUAL_CURSES = [
@@ -267,7 +279,8 @@ function spawnPowerup(sim) {
     });
 }
 
-function recomputeSpeed(sim) {
+function recomputeSpeedV1(sim) {
+    // Exact v1 speed curve (score-driven) — retained unchanged for v1 runs and boards.
     let baseSpeed = 1 + Math.floor(sim.score / 100) * 0.5;
     if (sim.active.speed > 0) {
         baseSpeed *= 1.5;
@@ -277,6 +290,52 @@ function recomputeSpeed(sim) {
         sim.stepIntervalMs = Math.max(55, (100 / Math.sqrt(sim.speed)) * (sim.chaosSpeedMult || 1));
     } else {
         sim.stepIntervalMs = Math.max(50, 100 / Math.sqrt(sim.speed));
+    }
+}
+
+function targetSpeedTierV2(sim) {
+    const baseTier = Math.min(7, Math.floor((sim.applesEaten || 0) / 8));
+    if (sim.mode === "chaos") {
+        return Math.min(7, baseTier + (sim.chaosSpeedTierBonus || 0));
+    }
+    return baseTier;
+}
+
+function recomputeSpeedV2(sim) {
+    // Pure from stored tier/boost flags: those only change on bar/beat lines in updateV2SpeedBeforeTick.
+    const tier = Math.max(0, Math.min(7, sim.speedTier || 0));
+    const tierMs = SPEED_TIER_INTERVALS_MS[tier];
+    const intervalMs = sim.speedBoostApplied ? Math.max(55, tierMs * 0.8) : tierMs;
+    sim.stepIntervalMs = intervalMs;
+    sim.speed = 15000 / intervalMs / 150; // informational normalized tempo factor (not read by gameplay)
+}
+
+function recomputeSpeed(sim) {
+    if (sim && sim.rulesVersion === 2) {
+        recomputeSpeedV2(sim);
+    } else {
+        recomputeSpeedV1(sim);
+    }
+}
+
+function updateV2SpeedBeforeTick(sim) {
+    const prevTier = sim.speedTier || 0;
+    // Tier changes only on bar lines (completedTicks % 16 === 0).
+    if (sim.completedTicks % 16 === 0) {
+        sim.speedTier = targetSpeedTierV2(sim);
+    }
+    // Speed power-up x0.8 applies/removes only on beat lines (tick % 4 === 0).
+    if (sim.completedTicks % 4 === 0) {
+        sim.speedBoostApplied = sim.active.speed > 0;
+    }
+    recomputeSpeedV2(sim);
+    if (sim.speedTier > prevTier) {
+        sim.fx.push({
+            type: "tempoUp",
+            tier: sim.speedTier,
+            intervalMs: sim.stepIntervalMs,
+            fromTier: prevTier
+        });
     }
 }
 
@@ -303,8 +362,14 @@ function spawnChaosApple(sim, bait) {
 
 function applyChaosCurseEffect(sim, id, intensify) {
     if (id === "speed") {
-        sim.chaosSpeedMult = Math.max(0.3, (sim.chaosSpeedMult || 1) * 0.96);
-        recomputeSpeed(sim);
+        if (sim.rulesVersion === 2) {
+            // v2 chaos speed curse shifts tier index up by 1 (capped at top tier in targetSpeedTier),
+            // applied on the next bar line so interval only changes on bar lines.
+            sim.chaosSpeedTierBonus = (sim.chaosSpeedTierBonus || 0) + 1;
+        } else {
+            sim.chaosSpeedMult = Math.max(0.3, (sim.chaosSpeedMult || 1) * 0.96);
+            recomputeSpeed(sim);
+        }
     } else if (id === "wrapFlip") {
         sim.chaosWrap = !sim.chaosWrap;
     } else if (id === "extraApple") {
@@ -429,7 +494,7 @@ function findShieldEscape(sim) {
 }
 
 function sampleSpeedChange(sim) {
-    const rounded = Math.round(sim.stepIntervalMs);
+    const rounded = sim && sim.rulesVersion === 2 ? sim.stepIntervalMs : Math.round(sim.stepIntervalMs);
     if (sim.completedTicks > 0 && rounded !== sim.lastSampledIntervalMs) {
         sim.speedEvents.push({
             tick: sim.completedTicks,
@@ -499,6 +564,7 @@ export function createSim(options) {
     const opts = options || {};
     const mode = SUPPORTED_MODES.indexOf(opts.mode) >= 0 ? opts.mode : "classic";
     const day = String(opts.day === undefined || opts.day === null ? "" : opts.day);
+    const rulesVersion = opts.rulesVersion === 1 ? 1 : (opts.rulesVersion === 2 ? 2 : RULES_VERSION);
     const seed = seedFor(mode, day);
     const startX = Math.floor(GRID * 0.25);
     const startY = Math.floor(GRID / 2);
@@ -542,6 +608,9 @@ export function createSim(options) {
         times: [0],
         dirs: ["r"],
         stepIntervalMs: 100,
+        rulesVersion: rulesVersion,
+        speedTier: 0,
+        speedBoostApplied: false,
         appleSpawnMs: 0,
         powerupSpawnMs: 2000,
         rngState: seed,
@@ -553,6 +622,7 @@ export function createSim(options) {
     if (mode === "chaos") {
         sim.chaosWrap = false;
         sim.chaosSpeedMult = 1;
+        sim.chaosSpeedTierBonus = 0;
         sim.chaosTargetApples = 1;
         sim.chaosDriftEvery = 0;
         sim.chaosMirror = false;
@@ -588,6 +658,11 @@ export function stepSim(sim, inputDir) {
     sim.fx = [];
     const tickIndex = sim.ticks;
     sim.ticks = tickIndex + 1;
+
+    if (sim.rulesVersion === 2) {
+        // v2 interval for this tick is decided before movement/timers using completedTicks boundaries.
+        updateV2SpeedBeforeTick(sim);
+    }
 
     // Apply direction turn at the tick it takes effect and record it in the full input log.
     const dirName = normalizeDir(inputDir);
@@ -850,6 +925,7 @@ export function replay(options) {
     const mode = opts.mode;
     const day = String(opts.day === undefined || opts.day === null ? "" : opts.day);
     const inputs = opts.inputs;
+    const rulesVersion = opts.rulesVersion === 1 ? 1 : (opts.rulesVersion === 2 ? 2 : RULES_VERSION);
 
     const failResult = function (sim, reason) {
         return {
@@ -866,6 +942,7 @@ export function replay(options) {
             speedEvents: sim ? sim.speedEvents : [],
             simTimeMs: sim ? sim.simTimeMs : 0,
             sprintCompleted: Boolean(sim && sim.sprintCompleted),
+            rulesVersion: rulesVersion,
             features: null
         };
     };
@@ -895,7 +972,7 @@ export function replay(options) {
         lastTick = entry[0];
     }
 
-    const sim = createSim({ mode: mode, day: day });
+    const sim = createSim({ mode: mode, day: day, rulesVersion: rulesVersion });
     let idx = 0;
     const wrap = mode === "wrapped";
     const NCELLS = GRID * GRID;
@@ -1088,6 +1165,7 @@ export function replay(options) {
         speedEvents: sim.speedEvents,
         simTimeMs: sim.simTimeMs,
         sprintCompleted: Boolean(sim.sprintCompleted),
+        rulesVersion: sim.rulesVersion,
         features: features
     };
 }
@@ -1153,7 +1231,7 @@ export function encodeGhostToken(g) {
     const speeds = g.speedEvents || [];
 
     // Pack all three event streams under a safe byte cap (~400 bytes) at clean segment boundaries.
-    const byteBudget = MAX_GHOST_BYTES - 20;
+    const byteBudget = MAX_GHOST_BYTES - 22;
     const turnSegs = turns.map(function (ev) {
         const code = DIR_NUM[ev.dir];
         return varintBytes(ev.delta).concat([code !== undefined ? code : 1]);
@@ -1185,8 +1263,9 @@ export function encodeGhostToken(g) {
         }
     }
 
-    // v3 stamps the board grid byte in the token header so old-grid links never mix in.
-    let out = [3, GRID].concat(varintBytes(initialInterval), varintBytes(endTick));
+    // v4 header: [4, GRID, rulesVersion] then intervals/endTick and event streams.
+    const rvByte = g.rulesVersion === 1 ? 1 : (g.rulesVersion === 2 ? 2 : RULES_VERSION);
+    let out = [4, GRID, rvByte].concat(varintBytes(initialInterval), varintBytes(endTick));
     out = out.concat(varintBytes(chosen[0].length));
     chosen[0].forEach(function (seg) { out = out.concat(seg); });
     out = out.concat(varintBytes(chosen[1].length));
@@ -1227,16 +1306,26 @@ export function decodeGhostToken(token) {
         }
 
         const version = bytes[pos++];
-        if (version !== 1 && version !== 2 && version !== 3) {
+        if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
             return null;
         }
         let tokenGrid = LEGACY_GHOST_GRID;
-        if (version === 3) {
+        let rulesVersion = 1; // v1–v3 tokens predate rules v2 -> always version 1 rules
+        if (version >= 3) {
             if (pos >= bytes.length) {
                 return null;
             }
             tokenGrid = bytes[pos++];
             if (tokenGrid <= 0 || tokenGrid > 64) {
+                return null;
+            }
+        }
+        if (version === 4) {
+            if (pos >= bytes.length) {
+                return null;
+            }
+            rulesVersion = bytes[pos++];
+            if (rulesVersion !== 1 && rulesVersion !== 2) {
                 return null;
             }
         }
@@ -1295,6 +1384,7 @@ export function decodeGhostToken(token) {
         return {
             version: version,
             grid: tokenGrid,
+            rulesVersion: rulesVersion,
             initialIntervalMs: Math.max(20, Math.min(1000, initialIntervalMs || 100)),
             endTick: endTick,
             turns: turns,
