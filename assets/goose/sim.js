@@ -15,6 +15,10 @@ export const MAX_INPUT_TURNS = 6000;
 export const MAX_GHOST_STEPS = 6000;
 export const MAX_TRACE_POINTS = 100000;
 export const MAX_SIM_TICKS = 25000;
+export const MAX_GHOST_BYTES = 400;
+
+const LEGACY_GHOST_GRID = 20;
+const B64_URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 const SUPPORTED_MODES = ["classic", "daily", "wrapped", "timed", "sprint"];
 
@@ -594,8 +598,14 @@ export function replay(options) {
             neck: sim && sim.goose ? sim.goose.length : 0,
             apples: sim ? sim.applesEaten : 0,
             ticks: sim ? sim.ticks : 0,
+            completedTicks: sim ? sim.completedTicks : 0,
+            initialIntervalMs: sim ? sim.initialIntervalMs : 100,
+            turnEvents: sim ? sim.turnEvents : [],
+            appleEvents: sim ? sim.appleEvents : [],
+            speedEvents: sim ? sim.speedEvents : [],
             simTimeMs: sim ? sim.simTimeMs : 0,
-            sprintCompleted: Boolean(sim && sim.sprintCompleted)
+            sprintCompleted: Boolean(sim && sim.sprintCompleted),
+            features: null
         };
     };
 
@@ -626,6 +636,60 @@ export function replay(options) {
 
     const sim = createSim({ mode: mode, day: day });
     let idx = 0;
+    const wrap = mode === "wrapped";
+    const NCELLS = GRID * GRID;
+
+    // Reused BFS scratch buffers (synchronous replay -> safe module-free per call, no per-apple allocation).
+    const bfsDist = new Int16Array(NCELLS);
+    const bfsSeen = new Uint8Array(NCELLS);
+    const bfsQueue = new Int16Array(NCELLS);
+    const legBlocked = new Uint8Array(NCELLS); // body cells (excluding head) at previous apple / run start
+    let legHeadIdx = sim.goose[0].y * GRID + sim.goose[0].x;
+    let legStartTick = 0;
+
+    const effValues = [];
+    let optimalCount = 0;
+    let lastChanceCount = 0;
+    let turnEventCount = 0;
+    let turnTickSum = 0;
+    let prevTurnTick = 0;
+    let minTurnGap = Infinity;
+    let gapPairs = 0;
+    let oneTickGaps = 0;
+
+    function bfsTo(fromIdx, toIdx, blocked) {
+        if (fromIdx === toIdx) return 0;
+        bfsSeen.fill(0);
+        let head = 0;
+        let tail = 0;
+        bfsQueue[tail++] = fromIdx;
+        bfsSeen[fromIdx] = 1;
+        bfsDist[fromIdx] = 0;
+        while (head < tail) {
+            const cur = bfsQueue[head++];
+            const cx = cur % GRID;
+            const cy = (cur - cx) / GRID;
+            const nd = bfsDist[cur] + 1;
+            for (let d = 0; d < 4; d++) {
+                const v = d === 0 ? DIRS.up : (d === 1 ? DIRS.right : (d === 2 ? DIRS.down : DIRS.left));
+                let nx = cx + v.x;
+                let ny = cy + v.y;
+                if (wrap) {
+                    nx = (nx + GRID) % GRID;
+                    ny = (ny + GRID) % GRID;
+                } else if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) {
+                    continue;
+                }
+                const ni = ny * GRID + nx;
+                if (ni === toIdx) return nd;
+                if (bfsSeen[ni] || blocked[ni]) continue;
+                bfsSeen[ni] = 1;
+                bfsDist[ni] = nd;
+                bfsQueue[tail++] = ni;
+            }
+        }
+        return -1;
+    }
 
     while (!sim.over) {
         if (sim.ticks >= MAX_SIM_TICKS) {
@@ -642,13 +706,112 @@ export function replay(options) {
                 idx++;
             }
         }
+
+        const hxBefore = sim.goose[0].x;
+        const hyBefore = sim.goose[0].y;
+        const dirBefore = sim.dir;
+        const turnsBefore = sim.turnEvents.length;
+        const applesBefore = sim.appleEvents.length;
+
         stepSim(sim, inputDir);
+
+        // Turn features from turns recorded during this tick (no extra pass).
+        const turnsAfter = sim.turnEvents.length;
+        if (turnsAfter > turnsBefore) {
+            // Would continuing straight from pre-step head have collided on this tick?
+            let straightBlocked = false;
+            const vb = DIRS[dirBefore] || DIRS.right;
+            let bx = hxBefore + vb.x;
+            let by = hyBefore + vb.y;
+            if (wrap) {
+                bx = (bx + GRID) % GRID;
+                by = (by + GRID) % GRID;
+            } else if (bx < 0 || by < 0 || bx >= GRID || by >= GRID) {
+                straightBlocked = sim.active.shield <= 0;
+            }
+            if (!straightBlocked && sim.active.shield <= 0) {
+                // Check body cells other than current head (segments 1..end-1 footprint).
+                for (let si = 1; si < sim.goose.length; si++) {
+                    const seg = sim.goose[si];
+                    if (seg.x === bx && seg.y === by) {
+                        straightBlocked = true;
+                        break;
+                    }
+                }
+            }
+            for (let t = turnsBefore; t < turnsAfter; t++) {
+                turnEventCount++;
+                turnTickSum += sim.turnEvents[t].delta;
+                if (turnEventCount > 1) {
+                    const gap = Math.max(0, turnTickSum - prevTurnTick);
+                    gapPairs++;
+                    if (gap < minTurnGap) minTurnGap = gap;
+                    if (gap === 1) oneTickGaps++;
+                }
+                prevTurnTick = turnTickSum;
+            }
+            if (straightBlocked) {
+                lastChanceCount += turnsAfter - turnsBefore;
+            }
+        }
+
+        // Apple leg efficiency: BFS ticks from previous-apple head to eaten apple vs ticks taken.
+        const applesAfter = sim.appleEvents.length;
+        if (applesAfter > applesBefore) {
+            for (let a = applesBefore; a < applesAfter; a++) {
+                const eaten = sim.traceApples[sim.traceApples.length - (applesAfter - a)];
+                const ticksTaken = Math.max(1, sim.completedTicks - legStartTick);
+                if (eaten && sim.apples.length <= 3) {
+                    const targetIdx = eaten.y * GRID + eaten.x;
+                    const dist = bfsTo(legHeadIdx, targetIdx, legBlocked);
+                    if (dist >= 0) {
+                        const eff = dist / ticksTaken;
+                        effValues.push(eff);
+                        if (eff >= 0.98) optimalCount++;
+                    }
+                }
+            }
+
+            // Snapshot body for the next leg (excluding head cell).
+            legBlocked.fill(0);
+            for (let si = 1; si < sim.goose.length; si++) {
+                const seg = sim.goose[si];
+                if (seg.x >= 0 && seg.y >= 0 && seg.x < GRID && seg.y < GRID) {
+                    legBlocked[seg.y * GRID + seg.x] = 1;
+                }
+            }
+            legHeadIdx = sim.goose[0].y * GRID + sim.goose[0].x;
+            legStartTick = sim.completedTicks;
+        }
     }
 
     // Any unconsumed input targeted a tick beyond the end of the run.
     if (idx < inputs.length) {
         return failResult(sim, "inputs_after_end");
     }
+
+    let medianEff = 0;
+    if (effValues.length) {
+        effValues.sort((a, b) => a - b);
+        const mid = effValues.length >> 1;
+        medianEff = effValues.length % 2 === 1
+            ? effValues[mid]
+            : (effValues[mid - 1] + effValues[mid]) / 2;
+    }
+    const round3 = function (n) { return Math.round(n * 1000) / 1000; };
+
+    const features = {
+        pathEfficiency: {
+            median: round3(medianEff),
+            share: round3(effValues.length ? optimalCount / effValues.length : 0),
+            apples: effValues.length
+        },
+        lastChanceTurns: round3(sim.turnEvents.length > 0 ? lastChanceCount / Math.max(1, sim.turnEvents.length) : 0),
+        minTurnGapTicks: minTurnGap === Infinity ? null : minTurnGap,
+        oneTickTurnShare: round3(gapPairs > 0 ? oneTickGaps / gapPairs : 0),
+        ticksPerApple: Math.round(((sim.applesEaten > 0 ? sim.ticks / sim.applesEaten : sim.ticks) || 0) * 100) / 100,
+        turns: sim.turnEvents.length
+    };
 
     return {
         ok: true,
@@ -657,7 +820,227 @@ export function replay(options) {
         neck: sim.goose.length,
         apples: sim.applesEaten,
         ticks: sim.ticks,
+        completedTicks: sim.completedTicks,
+        initialIntervalMs: sim.initialIntervalMs,
+        turnEvents: sim.turnEvents,
+        appleEvents: sim.appleEvents,
+        speedEvents: sim.speedEvents,
         simTimeMs: sim.simTimeMs,
-        sprintCompleted: Boolean(sim.sprintCompleted)
+        sprintCompleted: Boolean(sim.sprintCompleted),
+        features: features
     };
+}
+
+/* ---------- compact ghost token encoding / decoding (shared client + server) ---------- */
+
+function varintBytes(value) {
+    const out = [];
+    let v = Math.max(0, Math.floor(value)) >>> 0;
+    do {
+        let byte = v & 0x7f;
+        v >>>= 7;
+        if (v > 0) {
+            byte |= 0x80;
+        }
+        out.push(byte);
+    } while (v > 0);
+    return out;
+}
+
+function bytesToBase64Url(bytes) {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+        const b0 = bytes[i];
+        const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+        const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+        out += B64_URL_ALPHABET[b0 >> 2];
+        out += B64_URL_ALPHABET[((b0 & 3) << 4) | (b1 >> 4)];
+        if (i + 1 < bytes.length) out += B64_URL_ALPHABET[((b1 & 15) << 2) | (b2 >> 6)];
+        if (i + 2 < bytes.length) out += B64_URL_ALPHABET[b2 & 63];
+    }
+    return out;
+}
+
+function base64UrlToBytes(token) {
+    if (typeof token !== "string" || token.length === 0 || token.length > 1024 || !/^[A-Za-z0-9\-_]+$/.test(token)) {
+        return null;
+    }
+    const out = [];
+    let buffer = 0;
+    let bits = 0;
+    for (let i = 0; i < token.length; i++) {
+        const idx = B64_URL_ALPHABET.indexOf(token[i]);
+        if (idx < 0) return null;
+        buffer = (buffer << 6) | idx;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push((buffer >> bits) & 0xff);
+        }
+    }
+    return new Uint8Array(out);
+}
+
+export function encodeGhostToken(g) {
+    if (!g) {
+        return "";
+    }
+    const endTick = Math.max(0, g.completedTicks || 0);
+    const initialInterval = Math.max(20, Math.min(1000, g.initialIntervalMs || Math.round(g.stepIntervalMs || 100)));
+    const turns = g.turnEvents || [];
+    const apples = g.appleEvents || [];
+    const speeds = g.speedEvents || [];
+
+    // Pack all three event streams under a safe byte cap (~400 bytes) at clean segment boundaries.
+    const byteBudget = MAX_GHOST_BYTES - 20;
+    const turnSegs = turns.map(function (ev) {
+        const code = DIR_NUM[ev.dir];
+        return varintBytes(ev.delta).concat([code !== undefined ? code : 1]);
+    });
+    const appleSegs = apples.map(function (ev) {
+        return varintBytes(ev.delta).concat([ev.golden ? 1 : 0]);
+    });
+    const speedSegs = speeds.map(function (ev) {
+        return varintBytes(ev.delta).concat(varintBytes(ev.intervalMs));
+    });
+
+    const streams = [turnSegs, appleSegs, speedSegs];
+    const chosen = [[], [], []];
+    let used = 0;
+    let progress = true;
+    while (progress) {
+        progress = false;
+        for (let stIdx = 0; stIdx < 3; stIdx++) {
+            const list = streams[stIdx];
+            const idx = chosen[stIdx].length;
+            if (idx < list.length) {
+                const len = list[idx].length;
+                if (used + len <= byteBudget) {
+                    chosen[stIdx].push(list[idx]);
+                    used += len;
+                    progress = true;
+                }
+            }
+        }
+    }
+
+    // v3 stamps the board grid byte in the token header so old-grid links never mix in.
+    let out = [3, GRID].concat(varintBytes(initialInterval), varintBytes(endTick));
+    out = out.concat(varintBytes(chosen[0].length));
+    chosen[0].forEach(function (seg) { out = out.concat(seg); });
+    out = out.concat(varintBytes(chosen[1].length));
+    chosen[1].forEach(function (seg) { out = out.concat(seg); });
+    out = out.concat(varintBytes(chosen[2].length));
+    chosen[2].forEach(function (seg) { out = out.concat(seg); });
+
+    // Hard cap guarantee so URLs stay compact and reliable.
+    const capped = out.slice(0, MAX_GHOST_BYTES);
+    return bytesToBase64Url(new Uint8Array(capped));
+}
+
+export function decodeGhostToken(token) {
+    try {
+        const bytes = base64UrlToBytes(token);
+        if (!bytes || bytes.length < 5 || bytes.length > MAX_GHOST_BYTES + 40) {
+            return null;
+        }
+        let pos = 0;
+        function readVarint() {
+            let result = 0;
+            let shift = 0;
+            for (let n = 0; n < 5; n++) {
+                if (pos >= bytes.length) {
+                    throw new Error("eof");
+                }
+                const b = bytes[pos++];
+                result += (b & 0x7f) * Math.pow(2, shift);
+                if ((b & 0x80) === 0) {
+                    if (result > 1000000000) {
+                        throw new Error("range");
+                    }
+                    return Math.floor(result);
+                }
+                shift += 7;
+            }
+            throw new Error("varint");
+        }
+
+        const version = bytes[pos++];
+        if (version !== 1 && version !== 2 && version !== 3) {
+            return null;
+        }
+        let tokenGrid = LEGACY_GHOST_GRID;
+        if (version === 3) {
+            if (pos >= bytes.length) {
+                return null;
+            }
+            tokenGrid = bytes[pos++];
+            if (tokenGrid <= 0 || tokenGrid > 64) {
+                return null;
+            }
+        }
+        const initialIntervalMs = version >= 2 ? readVarint() : 100;
+        const endTick = readVarint();
+        const turnCount = readVarint();
+        if (turnCount > 600) {
+            return null;
+        }
+        const turns = [];
+        let tTick = 0;
+        for (let i = 0; i < turnCount; i++) {
+            const dt = readVarint();
+            if (pos >= bytes.length) {
+                return null;
+            }
+            const dirCode = bytes[pos++];
+            if (dirCode > 3) {
+                return null;
+            }
+            tTick += dt;
+            turns.push({ tick: tTick, dir: DIR_FROM_NUM[dirCode] });
+        }
+
+        const appleCount = readVarint();
+        if (appleCount > 600) {
+            return null;
+        }
+        const apples = [];
+        let aTick = 0;
+        for (let j = 0; j < appleCount; j++) {
+            const adt = readVarint();
+            if (pos >= bytes.length) {
+                return null;
+            }
+            const flag = bytes[pos++];
+            aTick += adt;
+            apples.push({ tick: aTick, golden: (flag & 1) === 1 });
+        }
+
+        const speeds = [];
+        if (version >= 2 && pos < bytes.length) {
+            const speedCount = readVarint();
+            if (speedCount > 600) {
+                return null;
+            }
+            let sTick = 0;
+            for (let m = 0; m < speedCount; m++) {
+                const sdt = readVarint();
+                const intMs = readVarint();
+                sTick += sdt;
+                speeds.push({ tick: sTick, intervalMs: intMs });
+            }
+        }
+
+        return {
+            version: version,
+            grid: tokenGrid,
+            initialIntervalMs: Math.max(20, Math.min(1000, initialIntervalMs || 100)),
+            endTick: endTick,
+            turns: turns,
+            apples: apples,
+            speeds: speeds
+        };
+    } catch (error) {
+        return null;
+    }
 }

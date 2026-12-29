@@ -15,9 +15,9 @@
         <meta name="theme-color" content="#0a0a0a" />
         <meta name="color-scheme" content="dark light" />
 
-        <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-        <link rel="apple-touch-icon" href="assets/goose/icon-192.png" />
-        <link rel="manifest" href="manifest.webmanifest" />
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link rel="apple-touch-icon" href="/assets/goose/icon-192.png" />
+        <link rel="manifest" href="/manifest.webmanifest" />
 
         <meta property="og:title" content="applegeese" />
         <meta
@@ -53,8 +53,8 @@
             content="Goose Game — grow the longest neck in an apple orchard"
         />
 
-        <link rel="stylesheet" href="assets/goose/app.css?v=aa6b3fe4ac" />
-        <script type="module" src="assets/goose/app.js?v=cc1067b452" defer></script>
+        <link rel="stylesheet" href="/assets/goose/app.css?v=e93a291647" />
+        <script type="module" src="/assets/goose/app.js?v=943f1b9c63" defer></script>
     </head>
 
     <body>
@@ -579,25 +579,56 @@
                     </div>
                     <div id="shareNote" aria-live="polite"></div>
                     <div class="post-bar" id="postBar" hidden>
-                        <input
-                            type="text"
-                            id="tagInput"
-                            class="tag-input"
-                            maxlength="3"
-                            value=""
-                            placeholder="AAA"
-                            autocomplete="off"
-                            autocapitalize="characters"
-                            spellcheck="false"
-                            aria-label="3-letter tag"
-                        />
+                        <div class="tag-picker" id="tagPicker" role="group" aria-label="Three-character tag">
+                            <div class="tag-slots">
+                                <button
+                                    type="button"
+                                    class="tag-slot"
+                                    data-slot="0"
+                                    aria-label="Tag slot 1: A"
+                                >A</button>
+                                <button
+                                    type="button"
+                                    class="tag-slot"
+                                    data-slot="1"
+                                    aria-label="Tag slot 2: A"
+                                >A</button>
+                                <button
+                                    type="button"
+                                    class="tag-slot"
+                                    data-slot="2"
+                                    aria-label="Tag slot 3: A"
+                                >A</button>
+                            </div>
+                            <div class="tag-step-controls" role="group" aria-label="Change selected tag character">
+                                <button
+                                    type="button"
+                                    class="tag-step-btn"
+                                    id="tagStepUpBtn"
+                                    aria-label="Next character"
+                                    title="Next character"
+                                >▲</button>
+                                <button
+                                    type="button"
+                                    class="tag-step-btn"
+                                    id="tagStepDownBtn"
+                                    aria-label="Previous character"
+                                    title="Previous character"
+                                >▼</button>
+                            </div>
+                        </div>
                         <button type="button" class="share-action post-btn" id="postScoreBtn">post</button>
                         <span class="post-status" id="postStatus" aria-live="polite"></span>
+                        <div class="post-actions" id="postActions" hidden>
+                            <button type="button" class="share-action post-share-btn" id="postShareBtn">share</button>
+                            <button type="button" class="share-action" id="postCopyBtn">copy result</button>
+                        </div>
                         <div
                             class="turnstile-wrap"
                             id="turnstileBox"
                             data-sitekey="0x4AAAAAAHGmCadGYXrbFDvo"
                             data-action="leaderboard"
+                            aria-hidden="true"
                         ></div>
                     </div>
                     <div class="over-footer">
@@ -728,8 +759,46 @@
                             role="tab"
                             aria-selected="false"
                         >sprint</button>
+                        <button
+                            type="button"
+                            class="lb-tab"
+                            id="lbTabWeekly"
+                            data-lb-mode="weekly"
+                            role="tab"
+                            aria-selected="false"
+                        >weekly</button>
                     </div>
-                    <div class="lb-subhead" id="lbSubhead">today · utc</div>
+                    <div class="lb-subbar">
+                        <div class="lb-subhead" id="lbSubhead">today · utc</div>
+                        <div class="lb-switch" id="lbDaySwitch" role="group" aria-label="Board day">
+                            <button
+                                type="button"
+                                class="lb-switch-btn active"
+                                data-lb-day="today"
+                                aria-pressed="true"
+                            >today</button>
+                            <button
+                                type="button"
+                                class="lb-switch-btn"
+                                data-lb-day="yesterday"
+                                aria-pressed="false"
+                            >yesterday</button>
+                        </div>
+                        <div class="lb-switch" id="lbWeekSwitch" role="group" aria-label="Board week" hidden>
+                            <button
+                                type="button"
+                                class="lb-switch-btn active"
+                                data-lb-week="this"
+                                aria-pressed="true"
+                            >this week</button>
+                            <button
+                                type="button"
+                                class="lb-switch-btn"
+                                data-lb-week="last"
+                                aria-pressed="false"
+                            >last week</button>
+                        </div>
+                    </div>
                     <div class="lb-table-wrap" id="lbTableWrap" hidden>
                         <table class="lb-table">
                             <thead>
@@ -737,7 +806,7 @@
                                     <th scope="col">#</th>
                                     <th scope="col">tag</th>
                                     <th scope="col" id="lbScoreHead">score</th>
-                                    <th scope="col">neck</th>
+                                    <th scope="col" id="lbNeckHead">neck</th>
                                     <th scope="col"></th>
                                 </tr>
                             </thead>
@@ -745,6 +814,14 @@
                         </table>
                     </div>
                     <div class="lb-empty" id="lbEmpty" hidden>no runs yet today</div>
+                    <div class="lb-report-bar" id="lbReportBar" role="group" aria-label="Report run" hidden>
+                        <span class="lb-report-label" id="lbReportLabel">report run</span>
+                        <div class="lb-report-btns">
+                            <button type="button" class="lb-report-btn" data-report-reason="cheating">cheating</button>
+                            <button type="button" class="lb-report-btn" data-report-reason="offensive tag">offensive tag</button>
+                            <button type="button" class="lb-report-cancel" id="lbReportCancel">cancel</button>
+                        </div>
+                    </div>
                     <div class="lb-note" id="lbNote" aria-live="polite"></div>
                 </section>
             </div>

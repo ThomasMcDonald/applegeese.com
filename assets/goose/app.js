@@ -8,7 +8,9 @@ import {
     createSim,
     stepSim,
     replay,
-    wouldCollide
+    wouldCollide,
+    encodeGhostToken,
+    decodeGhostToken
 } from "./sim.js";
 
 (function () {
@@ -223,8 +225,6 @@ import {
     var DAILY_GHOST_PREFIX = "gooseGameDailyGhost_";
     var DAILY_DONE_KEY = "gooseGameDailyCompleted";
     var BEST_GHOST_PREFIX = "gooseGameBestGhost_";
-    var MAX_GHOST_BYTES = 400;
-    var LEGACY_GHOST_GRID = 20;
     var HONK_COOLDOWN_MS = 450;
 
     var MODE_UNLOCK_KEY = "gooseGameUnlockedModes";
@@ -277,8 +277,7 @@ import {
         }
     };
 
-    var GHOST_DIR_INDEX = { up: 0, right: 1, down: 2, left: 3 };
-    var GHOST_INDEX_DIR = ["up", "right", "down", "left"];
+
 
 
 
@@ -424,6 +423,7 @@ import {
         unlockedModes.push(id);
         unlockedModes.sort(function (a, b) { return MODE_ORDER.indexOf(a) - MODE_ORDER.indexOf(b); });
         store.set(MODE_UNLOCK_KEY, JSON.stringify(unlockedModes));
+        track("mode_unlock", id);
         if (announce !== false) {
             recordRunNotice("mode", "mode unlocked · " + id);
         }
@@ -565,12 +565,55 @@ import {
     var statsModalOpen = false;
     var lbModalOpen = false;
     var lbSelectedMode = "daily";
+    var lbDayOffset = 0;
+    var lbWeekOffset = 0;
+    var pendingRaceId = null;
+    var pendingReviewId = null;
+    var reviewSession = false;
+    var currentRunTicket = null;
+    var currentRunTicketPromise = null;
+    var runTicketFailed = false;
+    var runTicketEligibleForRun = false;
+    var ticketFetchSeq = 0;
+    var pendingReportId = null;
+    var initialSessionDim = null;
+    var activeRaceSource = null;
+    var analyticsMap = new Map();
+    var analyticsRunsFinished = 0;
     var activeRaceSeedDay = null;
     var screen = "opening";
 
     (function readChallengeParams() {
         try {
+            var pathMatch = window.location.pathname.match(/^\/r\/([A-Z2-7]{8})\/?$/);
             var params = new URLSearchParams(window.location.search);
+            var reviewParam = params.get("review");
+            if (reviewParam && /^[A-Z2-7]{8}$/.test(reviewParam)) {
+                pendingReviewId = reviewParam;
+                directLinkView = true;
+                return;
+            }
+            var raceParam = params.get("race");
+            if (pathMatch) {
+                pendingRaceId = pathMatch[1];
+                initialSessionDim = "r-link";
+                activeRaceSource = "r-link";
+            } else if (raceParam && /^[A-Z2-7]{8}$/.test(raceParam)) {
+                pendingRaceId = raceParam;
+                initialSessionDim = "ghost-link";
+                activeRaceSource = "ghost-link";
+            }
+            if (pendingRaceId) {
+                directLinkView = true;
+                if (pathMatch) {
+                    try {
+                        window.history.replaceState(null, "", "/");
+                    } catch (historyError) {
+                        // replaceState is best-effort; race still runs from captured id.
+                    }
+                }
+                return;
+            }
             var m = params.get("mode");
             var rawDay = params.get("day");
             var hasValidDay = rawDay !== null && isValidDayString(rawDay);
@@ -617,6 +660,8 @@ import {
                     linkGhostMode = mode;
                     linkGhostBeat = challengeTarget;
                     linkGhostSession = true;
+                    if (!initialSessionDim) initialSessionDim = "ghost-link";
+                    if (!activeRaceSource) activeRaceSource = "rival";
                     // Session-only challenge ghost: never overwrite the saved ghost preference.
                     directLinkView = true;
                 }
@@ -1515,8 +1560,8 @@ import {
             bassQ: 0.9,
             leadCutoff: 1700,
             leadQ: 1.1,
-            bassGain: 0.11,
-            leadGain: 0.032,
+            bassGain: 0.2,
+            leadGain: 0.064,
             bassAttack: 0.008,
             leadAttack: 0.006,
             bassDur: 1.6,
@@ -1537,8 +1582,8 @@ import {
             bassQ: 0.7,
             leadCutoff: 980,
             leadQ: 0.7,
-            bassGain: 0.095,
-            leadGain: 0.026,
+            bassGain: 0.17,
+            leadGain: 0.05,
             bassAttack: 0.022,
             leadAttack: 0.024,
             bassDur: 1.9,
@@ -1559,8 +1604,8 @@ import {
             bassQ: 0.5,
             leadCutoff: 3600,
             leadQ: 0.5,
-            bassGain: 0.1,
-            leadGain: 0.024,
+            bassGain: 0.18,
+            leadGain: 0.048,
             bassAttack: 0.03,
             leadAttack: 0.008,
             bassDur: 2.6,
@@ -1582,8 +1627,8 @@ import {
             bassQ: 0.8,
             leadCutoff: 4600,
             leadQ: 0.7,
-            bassGain: 0.055,
-            leadGain: 0.024,
+            bassGain: 0.1,
+            leadGain: 0.048,
             bassAttack: 0.002,
             leadAttack: 0.002,
             bassDur: 0.75,
@@ -1606,8 +1651,8 @@ import {
             bassQ: 0.9,
             leadCutoff: 880,
             leadQ: 1.2,
-            bassGain: 0.1,
-            leadGain: 0.019,
+            bassGain: 0.18,
+            leadGain: 0.04,
             bassAttack: 0.025,
             leadAttack: 0.038,
             bassDur: 2.2,
@@ -1628,8 +1673,8 @@ import {
             bassQ: 1.3,
             leadCutoff: 1120,
             leadQ: 1.4,
-            bassGain: 0.082,
-            leadGain: 0.025,
+            bassGain: 0.15,
+            leadGain: 0.05,
             bassAttack: 0.01,
             leadAttack: 0.01,
             bassDur: 1.25,
@@ -1650,8 +1695,8 @@ import {
             bassQ: 1.5,
             leadCutoff: 2900,
             leadQ: 1.6,
-            bassGain: 0.072,
-            leadGain: 0.028,
+            bassGain: 0.13,
+            leadGain: 0.056,
             bassAttack: 0.004,
             leadAttack: 0.008,
             bassDur: 0.85,
@@ -1958,7 +2003,7 @@ import {
         var now = audioCtx.currentTime;
         musicBusOpen = true;
         musicBus.gain.cancelScheduledValues(now);
-        musicBus.gain.setTargetAtTime(0.85, now, 0.03);
+        musicBus.gain.setTargetAtTime(1.15, now, 0.03);
     }
 
     function closeMusicBus() {
@@ -2048,12 +2093,12 @@ import {
 
             // Adaptive layers: kick+bass at neck 1-5, hats from neck 6, lead from neck 12 (or combo).
             if (doubleTime) {
-                seqHat(ac, when, s16 % 2 === 1 ? 0.04 : 0.022, 0.03, mood.hatCutoff);
+                seqHat(ac, when, s16 % 2 === 1 ? 0.065 : 0.036, 0.03, mood.hatCutoff);
             } else if (neckLevel >= 6) {
                 if (s16 % 4 === 2) {
-                    seqHat(ac, when, 0.042, 0.05, mood.hatCutoff);
+                    seqHat(ac, when, 0.068, 0.05, mood.hatCutoff);
                 } else if (s16 % 2 === 1) {
-                    seqHat(ac, when, 0.016, 0.026, mood.hatCutoff);
+                    seqHat(ac, when, 0.026, 0.026, mood.hatCutoff);
                 }
             }
 
@@ -2497,6 +2542,10 @@ import {
 
         if (name === "opening") {
             resetOpening();
+        }
+
+        if (name !== "over") {
+            cancelPostFlow();
         }
 
         syncPadUI();
@@ -3030,208 +3079,7 @@ import {
         }
     }
 
-    /* ---------- compact ghost encoding (tickDelta, dir + apple ticks) ---------- */
-
-    function varintBytes(value) {
-        var out = [];
-        var v = Math.max(0, Math.floor(value)) >>> 0;
-        do {
-            var byte = v & 0x7f;
-            v >>>= 7;
-            if (v > 0) {
-                byte |= 0x80;
-            }
-            out.push(byte);
-        } while (v > 0);
-        return out;
-    }
-
-    function bytesToBase64Url(bytes) {
-        var bin = "";
-        for (var i = 0; i < bytes.length; i++) {
-            bin += String.fromCharCode(bytes[i]);
-        }
-        return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-    }
-
-    function base64UrlToBytes(token) {
-        if (typeof token !== "string" || token.length === 0 || token.length > 1024 || !/^[A-Za-z0-9\-_]+$/.test(token)) {
-            return null;
-        }
-        var b64 = token.replace(/-/g, "+").replace(/_/g, "/");
-        while (b64.length % 4 !== 0) {
-            b64 += "=";
-        }
-        var bin = atob(b64);
-        var bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) {
-            bytes[i] = bin.charCodeAt(i);
-        }
-        return bytes;
-    }
-
-    function encodeGhostToken(g) {
-        if (!g) {
-            return "";
-        }
-        var endTick = Math.max(0, g.completedTicks || 0);
-        var initialInterval = Math.max(20, Math.min(1000, g.initialIntervalMs || Math.round(g.stepIntervalMs || 100)));
-        var turns = g.turnEvents || [];
-        var apples = g.appleEvents || [];
-        var speeds = g.speedEvents || [];
-
-        // Pack all three event streams under a safe byte cap (~400 bytes) at clean segment boundaries.
-        var byteBudget = MAX_GHOST_BYTES - 20;
-        var turnSegs = turns.map(function (ev) {
-            return varintBytes(ev.delta).concat([GHOST_DIR_INDEX[ev.dir] !== undefined ? GHOST_DIR_INDEX[ev.dir] : 1]);
-        });
-        var appleSegs = apples.map(function (ev) {
-            return varintBytes(ev.delta).concat([ev.golden ? 1 : 0]);
-        });
-        var speedSegs = speeds.map(function (ev) {
-            return varintBytes(ev.delta).concat(varintBytes(ev.intervalMs));
-        });
-
-        var streams = [turnSegs, appleSegs, speedSegs];
-        var chosen = [[], [], []];
-        var used = 0;
-        var progress = true;
-        while (progress) {
-            progress = false;
-            for (var stIdx = 0; stIdx < 3; stIdx++) {
-                var list = streams[stIdx];
-                var idx = chosen[stIdx].length;
-                if (idx < list.length) {
-                    var len = list[idx].length;
-                    if (used + len <= byteBudget) {
-                        chosen[stIdx].push(list[idx]);
-                        used += len;
-                        progress = true;
-                    }
-                }
-            }
-        }
-
-        // v3 stamps the board grid byte in the token header so old-grid links never mix in.
-        var out = [3, GRID].concat(varintBytes(initialInterval), varintBytes(endTick));
-        out = out.concat(varintBytes(chosen[0].length));
-        chosen[0].forEach(function (seg) { out = out.concat(seg); });
-        out = out.concat(varintBytes(chosen[1].length));
-        chosen[1].forEach(function (seg) { out = out.concat(seg); });
-        out = out.concat(varintBytes(chosen[2].length));
-        chosen[2].forEach(function (seg) { out = out.concat(seg); });
-
-        // Hard cap guarantee so URLs stay compact and reliable.
-        var capped = out.slice(0, MAX_GHOST_BYTES);
-        return bytesToBase64Url(new Uint8Array(capped));
-    }
-
-    function decodeGhostToken(token) {
-        try {
-            var bytes = base64UrlToBytes(token);
-            if (!bytes || bytes.length < 5 || bytes.length > MAX_GHOST_BYTES + 40) {
-                return null;
-            }
-            var pos = 0;
-            function readVarint() {
-                var result = 0;
-                var shift = 0;
-                for (var n = 0; n < 5; n++) {
-                    if (pos >= bytes.length) {
-                        throw new Error("eof");
-                    }
-                    var b = bytes[pos++];
-                    result += (b & 0x7f) * Math.pow(2, shift);
-                    if ((b & 0x80) === 0) {
-                        if (result > 1000000000) {
-                            throw new Error("range");
-                        }
-                        return Math.floor(result);
-                    }
-                    shift += 7;
-                }
-                throw new Error("varint");
-            }
-
-            var version = bytes[pos++];
-            if (version !== 1 && version !== 2 && version !== 3) {
-                return null;
-            }
-            var tokenGrid = LEGACY_GHOST_GRID;
-            if (version === 3) {
-                if (pos >= bytes.length) {
-                    return null;
-                }
-                tokenGrid = bytes[pos++];
-                if (tokenGrid <= 0 || tokenGrid > 64) {
-                    return null;
-                }
-            }
-            var initialIntervalMs = version >= 2 ? readVarint() : 100;
-            var endTick = readVarint();
-            var turnCount = readVarint();
-            if (turnCount > 600) {
-                return null;
-            }
-            var turns = [];
-            var tTick = 0;
-            for (var i = 0; i < turnCount; i++) {
-                var dt = readVarint();
-                if (pos >= bytes.length) {
-                    return null;
-                }
-                var dirCode = bytes[pos++];
-                if (dirCode > 3) {
-                    return null;
-                }
-                tTick += dt;
-                turns.push({ tick: tTick, dir: GHOST_INDEX_DIR[dirCode] });
-            }
-
-            var appleCount = readVarint();
-            if (appleCount > 600) {
-                return null;
-            }
-            var apples = [];
-            var aTick = 0;
-            for (var j = 0; j < appleCount; j++) {
-                var adt = readVarint();
-                if (pos >= bytes.length) {
-                    return null;
-                }
-                var flag = bytes[pos++];
-                aTick += adt;
-                apples.push({ tick: aTick, golden: (flag & 1) === 1 });
-            }
-
-            var speeds = [];
-            if (version >= 2 && pos < bytes.length) {
-                var speedCount = readVarint();
-                if (speedCount > 600) {
-                    return null;
-                }
-                var sTick = 0;
-                for (var m = 0; m < speedCount; m++) {
-                    var sdt = readVarint();
-                    var intMs = readVarint();
-                    sTick += sdt;
-                    speeds.push({ tick: sTick, intervalMs: intMs });
-                }
-            }
-
-            return {
-                version: version,
-                grid: tokenGrid,
-                initialIntervalMs: Math.max(20, Math.min(1000, initialIntervalMs || 100)),
-                endTick: endTick,
-                turns: turns,
-                apples: apples,
-                speeds: speeds
-            };
-        } catch (error) {
-            return null;
-        }
-    }
+    /* ---------- ghost track reconstruction (token codecs live in sim.js) ---------- */
 
     // Reconstruct exact cumulative step timestamps times[i] from stepIntervalMs segments.
     function buildGhostTrack(decoded, wrapMode, targetScore, runMode, targetTimeMs) {
@@ -4498,6 +4346,11 @@ import {
         closeStyleMenu(false);
         refreshHighScores();
         game = makeGame();
+        setupRunTicket();
+        track("run_start", mode);
+        if (activeRaceSource || isGhostSessionActive()) {
+            track("race_start", activeRaceSource || "ghost-link");
+        }
         activeRaceSeedDay = null;
         uiDirQueue = [];
         uiGrace = null;
@@ -4514,6 +4367,8 @@ import {
         $("overUnlock").hidden = true;
         $("overUnlock").replaceChildren();
         $("paused").hidden = true;
+        cancelPostFlow();
+        lastPostedRun = null;
         resetCopyButton();
 
         syncPauseButton();
@@ -4586,7 +4441,7 @@ import {
             red: g.redEaten || 0,
             applesEaten: g.applesEaten || 0,
             mode: g.mode || mode,
-            day: (g.mode || mode) === "daily" ? dailyDay : null,
+            day: (g.mode || mode) === "daily" ? (g.seedDay || dailyDay) : null,
             runDay: g.seedDay || (g.mode === "daily" ? dailyDay : utcDayKey(0)),
             timeMs: timeMs,
             sprintCompleted: sprintCompleted,
@@ -4705,9 +4560,9 @@ import {
         });
         g.noticesFinalized = true;
 
-        var urlText = challengeShareUrl();
-        $("shareUrl").hidden = !urlText;
-        setText($("shareUrl"), urlText);
+        // Never render raw challenge links or ghost tokens as visible text.
+        $("shareUrl").hidden = true;
+        setText($("shareUrl"), "");
         $("shareCard").setAttribute(
             "aria-label",
             g.mode === "sprint"
@@ -4732,21 +4587,39 @@ import {
         updateTargetPills();
         syncPadUI();
 
-        var canPost = (result.mode === "daily") || Boolean(result.sprintCompleted);
+        // Only today/yesterday seeds are submittable; older days are unranked practice (no post bar).
+        var runDay = result.runDay || (result.mode === "daily" ? result.day : utcDayKey(0));
+        var dayPostable = runDay === utcDayKey(0) || runDay === utcDayKey(-1);
+        var canPost = dayPostable && ((result.mode === "daily") || Boolean(result.sprintCompleted)) && !reviewSession;
+        var ticketBlocked = canPost && runTicketEligibleForRun && runTicketFailed;
+        if (ticketBlocked) {
+            canPost = false;
+        }
         var postBar = $("postBar");
         if (postBar) {
             postBar.hidden = !canPost;
-            cleanupTurnstileWidget();
+            postInFlight = false;
+            postAttemptSeq++;
+            lastPostedRun = null;
             var pbBtn = $("postScoreBtn");
             pbBtn.disabled = false;
             pbBtn.textContent = "post";
-            var tInput = $("tagInput");
-            tInput.disabled = false;
-            tInput.value = store.get(TAG_STORE_KEY, "");
+            $("postActions").hidden = true;
+            resetTagPicker();
             setText($("postStatus"), "");
+            if (ticketBlocked) {
+                setText($("shareNote"), "offline run · can't rank");
+            }
         }
-        postInFlight = false;
-        postAttemptSeq++;
+        track("run_end", result.mode || mode);
+        if (sprintCompleted) {
+            track("sprint_complete");
+        }
+        analyticsRunsFinished += 1;
+        if (analyticsRunsFinished % 10 === 0 || analyticsMap.size >= 40) {
+            flushAnalyticsBeacon();
+        }
+
         verifyLiveReplay(g, result);
         spawnGooseExplosion(g);
         drawBoard();
@@ -4755,10 +4628,21 @@ import {
         syncPadUI();
         gameOverShownAt = performance.now();
 
-        try {
-            $("againBtn").focus({ preventScroll: true });
-        } catch (error) {
-            // Focus is a progressive enhancement.
+        if (canPost) {
+            // Pre-run invisible Turnstile in the background; never blocks play again or menu.
+            prefetchTurnstile();
+            try {
+                tagSlotElement(0).focus({ preventScroll: true });
+            } catch (focusErr) {
+                // Focus is best-effort.
+            }
+        } else {
+            cleanupTurnstileWidget();
+            try {
+                $("againBtn").focus({ preventScroll: true });
+            } catch (error) {
+                // Focus is a progressive enhancement.
+            }
         }
     }
 
@@ -4863,7 +4747,7 @@ import {
 
     function fullShareText() {
         var url = challengeShareUrl();
-        return !url || $("shareUrl").hidden
+        return !url
             ? shareTextBody()
             : shareTextBody() + "\n" + url;
     }
@@ -4921,6 +4805,10 @@ import {
     }
 
     function copyResult() {
+        track("share", "result-text");
+        if (lastPostedRun && lastPostedRun.id) {
+            return copyPostedWordleResult($("copyResultBtn"));
+        }
         return copyTextAsync(fullShareText()).then(function (ok) {
             if (!ok) {
                 flashShareNote("select card text to copy");
@@ -4940,15 +4828,33 @@ import {
     }
 
     function nativeShare() {
+        if (lastPostedRun && lastPostedRun.id) {
+            var pText = postedShareText();
+            var pUrl = postedShareUrl();
+            if (navigator.share) {
+                track("share", "native");
+                navigator.share({ text: pText, url: pUrl }).catch(function (error) {
+                    if (!error || error.name !== "AbortError") {
+                        copyTextAsync(pText + "\n" + pUrl).then(function (ok) {
+                            flashShareNote(ok ? "copied" : "could not copy");
+                        });
+                    }
+                });
+            } else {
+                copyPostedWordleResult($("shareBtn"));
+            }
+            return;
+        }
         if (navigator.share) {
             var shareData = {
                 title: shareCardHeadText(),
                 text: shareTextBody()
             };
             var url = challengeShareUrl();
-            if (url && !$("shareUrl").hidden) {
+            if (url) {
                 shareData.url = url;
             }
+            track("share", "native");
             navigator.share(shareData).catch(function (error) {
                 if (!error || error.name !== "AbortError") {
                     copyResult();
@@ -4964,12 +4870,14 @@ import {
     }
 
     function shareToX() {
+        track("share", "x");
         openShareIntent(
             "https://twitter.com/intent/tweet?text=" + encodeURIComponent(fullShareText())
         );
     }
 
     function shareToBluesky() {
+        track("share", "bluesky");
         openShareIntent(
             "https://bsky.app/intent/compose?text=" + encodeURIComponent(fullShareText())
         );
@@ -5109,10 +5017,11 @@ import {
         }
     }
 
-    /* ---------- leaderboards & Turnstile ---------- */
+    /* ---------- player id, leaderboards, Turnstile & tag picker ---------- */
 
     var LB_IDS_KEY = "gooseGameLbIds";
     var TAG_STORE_KEY = "gooseGameTag";
+    var PLAYER_ID_KEY = "gooseGamePlayerId";
     var LB_CACHE_TTL = 30000;
     var lbRowsCache = Object.create(null);
     var lastLbTrigger = null;
@@ -5120,12 +5029,81 @@ import {
     var menuTopSeq = 0;
     var turnstileScriptPromise = null;
     var turnstileWidgetId = null;
+    var tsActiveAttempt = null;
+    var tsReadyToken = null;
+    var tsTokenAt = 0;
+    var tsPrefetchInflight = null;
+    var tsQueue = Promise.resolve();
+    var tsCancelEpoch = 0;
+    var TS_TOKEN_TTL_MS = 270000; // use tokens well within Cloudflare's 300s expiry
+    var TURNSTILE_POST_WAIT_MS = 15000;
     var postInFlight = false;
     var postAttemptSeq = 0;
-    var TURNSTILE_TIMEOUT_MS = 30000;
+    var lastPostedRun = null;
+
+    var TAG_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    var tagChars = ["A", "A", "A"];
+    var tagSlotIndex = 0;
+    var tagPickerDisabled = false;
+    var tagSwipeState = null;
+
+    var B64_URL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+    // 128-bit random id -> 22-char base64url, persisted per browser in localStorage.
+    function generatePlayerId() {
+        var bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        var out = "";
+        for (var i = 0; i < 16; i += 3) {
+            var b0 = bytes[i];
+            var b1 = i + 1 < 16 ? bytes[i + 1] : 0;
+            var b2 = i + 2 < 16 ? bytes[i + 2] : 0;
+            out += B64_URL_CHARS[b0 >> 2];
+            out += B64_URL_CHARS[((b0 & 3) << 4) | (b1 >> 4)];
+            if (i + 1 < 16) out += B64_URL_CHARS[((b1 & 15) << 2) | (b2 >> 6)];
+            if (i + 2 < 16) out += B64_URL_CHARS[b2 & 63];
+        }
+        return out;
+    }
+
+    var cachedPlayerId = null;
+    function getPlayerId() {
+        if (cachedPlayerId && /^[A-Za-z0-9_-]{22}$/.test(cachedPlayerId)) {
+            return cachedPlayerId;
+        }
+        var stored = store.get(PLAYER_ID_KEY, "");
+        if (typeof stored === "string" && /^[A-Za-z0-9_-]{22}$/.test(stored)) {
+            cachedPlayerId = stored;
+            return cachedPlayerId;
+        }
+        cachedPlayerId = generatePlayerId();
+        store.set(PLAYER_ID_KEY, cachedPlayerId);
+        return cachedPlayerId;
+    }
 
     function lbTodayDay() {
         return utcDayKey(0);
+    }
+
+    function lbSelectedDay() {
+        return utcDayKey(lbDayOffset);
+    }
+
+    function shiftDayKeyClient(day, offsetDays) {
+        var d = new Date(day + "T00:00:00Z");
+        return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + (offsetDays || 0)))
+            .toISOString()
+            .slice(0, 10);
+    }
+
+    function mondayForDayClient(day) {
+        var d = new Date(day + "T00:00:00Z");
+        var offset = (d.getUTCDay() + 6) % 7;
+        return shiftDayKeyClient(day, -offset);
+    }
+
+    function lbSelectedMonday() {
+        return mondayForDayClient(utcDayKey(lbWeekOffset));
     }
 
     function readLbOwnIds() {
@@ -5163,7 +5141,9 @@ import {
         }
         var key = m + ":" + day;
         var hit = lbRowsCache[key];
-        if (!force && hit && performance.now() - hit.t < LB_CACHE_TTL) {
+        var today = lbTodayDay();
+        var ttl = day === today ? LB_CACHE_TTL : (day === utcDayKey(-1) ? 60000 : 3600000);
+        if (!force && hit && performance.now() - hit.t < ttl) {
             return Promise.resolve(hit.rows);
         }
         return fetch(
@@ -5188,11 +5168,63 @@ import {
                     score: Number(r.score) || 0,
                     timeMs: Number(r.timeMs) || 0,
                     neck: Number(r.neck) || 0,
-                    id: String(r.id || "")
+                    id: String(r.id || ""),
+                    v: Number(r.v) || 0
                 };
             });
             lbRowsCache[key] = { t: performance.now(), rows: rows };
             return rows;
+        });
+    }
+
+    function fetchWeeklyRows(weekMonday, force) {
+        var key = "weekly:" + weekMonday;
+        var hit = lbRowsCache[key];
+        if (!force && hit && performance.now() - hit.t < 300000) {
+            return Promise.resolve(hit.rows);
+        }
+        return fetch(
+            "/api/weekly?week=" + encodeURIComponent(weekMonday),
+            { credentials: "same-origin", cache: "no-cache", headers: { "Accept": "application/json" } }
+        ).then(function (res) {
+            if (!res.ok) {
+                throw new Error("weekly http " + res.status);
+            }
+            return res.json();
+        }).then(function (data) {
+            var raw = Array.isArray(data) ? data : (data && Array.isArray(data.rows) ? data.rows : null);
+            if (!raw) {
+                throw new Error("weekly shape");
+            }
+            var rows = raw.slice(0, 10).map(function (r, i) {
+                return {
+                    rank: Number(r.rank) || (i + 1),
+                    tag: String(r.tag || "").toUpperCase().slice(0, 3),
+                    total: Number(r.total) || 0,
+                    days: Number(r.days) || 0
+                };
+            });
+            lbRowsCache[key] = { t: performance.now(), rows: rows };
+            return rows;
+        });
+    }
+
+    function fetchMeRows(day) {
+        return fetch("/api/post/me", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ player: getPlayerId(), day: day })
+        }).then(function (res) {
+            if (!res.ok) {
+                return null;
+            }
+            return res.json().catch(function () { return null; });
+        }).then(function (data) {
+            return data && typeof data === "object" ? data : null;
+        }).catch(function () {
+            return null;
         });
     }
 
@@ -5233,17 +5265,88 @@ import {
     }
 
     function renderLbTabs() {
-        $("lbTabDaily").setAttribute("aria-selected", String(lbSelectedMode === "daily"));
-        $("lbTabSprint").setAttribute("aria-selected", String(lbSelectedMode === "sprint"));
-        $("lbTabDaily").classList.toggle("active", lbSelectedMode === "daily");
-        $("lbTabSprint").classList.toggle("active", lbSelectedMode === "sprint");
+        [["lbTabDaily", "daily"], ["lbTabSprint", "sprint"], ["lbTabWeekly", "weekly"]].forEach(function (row) {
+            var el = $(row[0]);
+            if (!el) return;
+            var active = lbSelectedMode === row[1];
+            el.setAttribute("aria-selected", String(active));
+            el.classList.toggle("active", active);
+        });
+
+        var isWeekly = lbSelectedMode === "weekly";
+        var daySwitch = $("lbDaySwitch");
+        var weekSwitch = $("lbWeekSwitch");
+        if (daySwitch) daySwitch.hidden = isWeekly;
+        if (weekSwitch) weekSwitch.hidden = !isWeekly;
+
+        document.querySelectorAll("[data-lb-day]").forEach(function (btn) {
+            var offset = btn.getAttribute("data-lb-day") === "yesterday" ? -1 : 0;
+            var on = lbDayOffset === offset;
+            btn.classList.toggle("active", on);
+            btn.setAttribute("aria-pressed", String(on));
+        });
+        document.querySelectorAll("[data-lb-week]").forEach(function (btn) {
+            var offset = btn.getAttribute("data-lb-week") === "last" ? -7 : 0;
+            var on = lbWeekOffset === offset;
+            btn.classList.toggle("active", on);
+            btn.setAttribute("aria-pressed", String(on));
+        });
     }
 
-    function renderLbTable(rows, m, failed) {
+    function appendLbRaceCell(tr, row, m, isOwn) {
+        var tdRace = document.createElement("td");
+        if (m !== "weekly" && row.id) {
+            var wrapBtns = document.createElement("div");
+            wrapBtns.className = "lb-row-btns";
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "race-btn";
+            btn.textContent = "race";
+            btn.setAttribute("data-race-id", row.id);
+            btn.setAttribute("data-race-v", String(row.v || ""));
+            btn.setAttribute("aria-label", "Race ghost " + row.tag + " rank " + row.rank);
+            btn.addEventListener("click", function () {
+                raceFromLeaderboard(row, btn);
+            });
+            wrapBtns.appendChild(btn);
+
+            if (!isOwn) {
+                var repBtn = document.createElement("button");
+                repBtn.type = "button";
+                repBtn.className = "report-link";
+                repBtn.textContent = "report";
+                repBtn.setAttribute("aria-label", "Report run by " + row.tag + " rank " + row.rank);
+                repBtn.addEventListener("click", function () {
+                    openReportPicker(row.id, row.tag);
+                });
+                wrapBtns.appendChild(repBtn);
+            }
+            tdRace.appendChild(wrapBtns);
+        }
+        tr.appendChild(tdRace);
+    }
+
+    function renderLbTable(rows, m, failed, meData) {
         renderLbTabs();
-        setText($("lbScoreHead"), m === "sprint" ? "time" : "score");
-        setText($("lbSubhead"), "today · utc · " + lbTodayDay());
+        var isWeekly = m === "weekly";
+        var isSprint = m === "sprint";
+        var selectedDay = isWeekly ? lbSelectedMonday() : lbSelectedDay();
+
+        setText($("lbScoreHead"), isWeekly ? "total" : (isSprint ? "time" : "score"));
+        setText($("lbNeckHead"), isWeekly ? "days" : "neck");
         setText($("lbNote"), "");
+
+        var subhead = $("lbSubhead");
+        if (isWeekly) {
+            subhead.textContent = lbWeekOffset === 0 ? "this week · utc" : "last week · utc";
+            subhead.title = selectedDay + " – " + shiftDayKeyClient(selectedDay, 6);
+        } else if (lbDayOffset === -1) {
+            subhead.textContent = "yesterday · final";
+            subhead.title = selectedDay + " · final top 10 (UTC)";
+        } else {
+            subhead.textContent = "today · utc";
+            subhead.title = selectedDay;
+        }
 
         var tbody = $("lbTableBody");
         tbody.replaceChildren();
@@ -5256,69 +5359,123 @@ import {
             return;
         }
 
-        lbLastRows = rows || [];
-        if (!lbLastRows.length) {
-            $("lbTableWrap").hidden = true;
-            $("lbEmpty").hidden = false;
-            setText($("lbEmpty"), "no runs yet today");
-            return;
+        var meEntry = null;
+        if (meData) {
+            meEntry = isWeekly ? meData.weekly : (isSprint ? meData.sprint : meData.daily);
+            if (!meEntry || typeof meEntry !== "object") {
+                meEntry = null;
+            }
         }
 
-        $("lbEmpty").hidden = true;
-        $("lbTableWrap").hidden = false;
+        lbLastRows = rows || [];
         var ownIds = readLbOwnIds();
-        var ownKey = m + ":" + lbTodayDay();
+        var ownKey = m + ":" + selectedDay;
+        var meMatchedInTop = false;
+        var shownCount = 0;
+
         lbLastRows.forEach(function (row) {
             var tr = document.createElement("tr");
-            if (row.id && ownIds[ownKey] === row.id) {
-                tr.className = "mine";
+            var isReviewMe = Boolean(meEntry && meEntry.status === "review");
+            var matchesMe = Boolean(meEntry && !isReviewMe && (
+                (row.rank && Number(meEntry.rank) === Number(row.rank)) ||
+                (meEntry.id && row.id && String(meEntry.id) === row.id)
+            ));
+            if (matchesMe) {
+                meMatchedInTop = true;
             }
+            var classes = [];
+            if (matchesMe || (row.id && ownIds[ownKey] === row.id)) {
+                classes.push("mine");
+            }
+            if (!isWeekly && lbDayOffset === -1 && Number(row.rank) === 1) {
+                classes.push("winner");
+                tr.title = "winner";
+            }
+            tr.className = classes.join(" ");
 
             var tdRank = document.createElement("td");
             tdRank.textContent = String(row.rank);
             var tdTag = document.createElement("td");
             tdTag.textContent = row.tag;
             var tdScore = document.createElement("td");
-            tdScore.textContent = m === "sprint" ? formatSprintTime(row.timeMs) : String(row.score);
+            tdScore.textContent = isWeekly
+                ? String(row.total)
+                : (isSprint ? formatSprintTime(row.timeMs) : String(row.score));
             var tdNeck = document.createElement("td");
-            tdNeck.textContent = String(row.neck);
-
-            var tdRace = document.createElement("td");
-            var btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "race-btn";
-            btn.textContent = "race";
-            btn.setAttribute("data-race-id", row.id);
-            btn.setAttribute("aria-label", "Race ghost " + row.tag + " rank " + row.rank);
-            btn.addEventListener("click", function () {
-                raceFromLeaderboard(row, btn);
-            });
-            tdRace.appendChild(btn);
+            tdNeck.textContent = isWeekly ? (String(row.days) + "/5") : String(row.neck);
 
             tr.appendChild(tdRank);
             tr.appendChild(tdTag);
             tr.appendChild(tdScore);
             tr.appendChild(tdNeck);
-            tr.appendChild(tdRace);
+            appendLbRaceCell(tr, row, m, matchesMe || Boolean(row.id && ownIds[ownKey] === row.id));
             tbody.appendChild(tr);
+            shownCount++;
         });
+
+        if (meEntry && !meMatchedInTop && (meEntry.rank || meEntry.status === "review")) {
+            var sep = document.createElement("tr");
+            sep.className = "lb-sep";
+            sep.setAttribute("aria-hidden", "true");
+            var sepTd = document.createElement("td");
+            sepTd.colSpan = 5;
+            sep.appendChild(sepTd);
+            tbody.appendChild(sep);
+
+            var meRow = document.createElement("tr");
+            meRow.className = "mine lb-me-row";
+            var meTd = document.createElement("td");
+            meTd.colSpan = 5;
+            var meTag = String(meEntry.tag || store.get(TAG_STORE_KEY, "") || "YOU").toUpperCase().slice(0, 3);
+            var meVal = isWeekly
+                ? String(meEntry.total)
+                : (isSprint ? formatSprintTime(meEntry.timeMs) : String(meEntry.score));
+            meTd.textContent = meEntry.status === "review"
+                ? ("you · under review · " + meTag + " · " + meVal)
+                : ("you · #" + meEntry.rank + " · " + meTag + " · " + meVal);
+            meRow.appendChild(meTd);
+            tbody.appendChild(meRow);
+            shownCount++;
+        }
+
+        if (!shownCount) {
+            $("lbTableWrap").hidden = true;
+            $("lbEmpty").hidden = false;
+            var emptyText = isWeekly
+                ? (lbWeekOffset === 0 ? "no runs this week" : "no runs last week")
+                : (lbDayOffset === -1 ? "no runs yesterday" : "no runs yet today");
+            setText($("lbEmpty"), emptyText);
+            return;
+        }
+
+        $("lbEmpty").hidden = true;
+        $("lbTableWrap").hidden = false;
     }
 
     function loadLeaderboardModal(force) {
+        closeReportPicker();
         var m = lbSelectedMode;
-        var day = lbTodayDay();
+        var day = m === "weekly" ? lbSelectedMonday() : lbSelectedDay();
+        var rowsPromise = m === "weekly" ? fetchWeeklyRows(day, Boolean(force)) : fetchLeaderboardRows(m, day, Boolean(force));
+        var mePromise = fetchMeRows(day);
         renderLbTabs();
-        setText($("lbScoreHead"), m === "sprint" ? "time" : "score");
-        fetchLeaderboardRows(m, day, Boolean(force)).then(function (rows) {
+        setText($("lbScoreHead"), m === "weekly" ? "total" : (m === "sprint" ? "time" : "score"));
+        setText($("lbNeckHead"), m === "weekly" ? "days" : "neck");
+
+        return Promise.all([rowsPromise, mePromise]).then(function (out) {
             if (!lbModalOpen || lbSelectedMode !== m) {
                 return;
             }
-            renderLbTable(rows, m, false);
+            var nowDay = m === "weekly" ? lbSelectedMonday() : lbSelectedDay();
+            if (nowDay !== day) {
+                return;
+            }
+            renderLbTable(out[0], m, false, out[1]);
         }).catch(function () {
             if (!lbModalOpen || lbSelectedMode !== m) {
                 return;
             }
-            renderLbTable([], m, true);
+            renderLbTable([], m, true, null);
         });
     }
 
@@ -5326,7 +5483,10 @@ import {
         closeSchemeMenu(false);
         closeStyleMenu(false);
         closeStatsModal(false);
-        lbSelectedMode = initialMode === "sprint" ? "sprint" : "daily";
+        lbSelectedMode = (initialMode === "sprint" || initialMode === "weekly") ? initialMode : "daily";
+        track("lb_open", lbSelectedMode);
+        lbDayOffset = 0;
+        lbWeekOffset = 0;
         lastLbTrigger = trigger || $("menuLeaderboardBtn");
         lbModalOpen = true;
         $("leaderboardBackdrop").hidden = false;
@@ -5343,6 +5503,7 @@ import {
     }
 
     function closeLeaderboardModal(restoreFocus) {
+        closeReportPicker();
         var wasOpen = lbModalOpen;
         lbModalOpen = false;
         var bd = $("leaderboardBackdrop");
@@ -5366,7 +5527,7 @@ import {
         var modal = $("leaderboardModal");
         var focusables = Array.prototype.slice.call(
             modal.querySelectorAll("button, input, [href], [tabindex]:not([tabindex='-1'])")
-        ).filter(function (el) { return !el.disabled; });
+        ).filter(function (el) { return !el.disabled && !el.closest("[hidden]"); });
         if (!focusables.length) {
             e.preventDefault();
             return;
@@ -5382,6 +5543,33 @@ import {
         }
     }
 
+    function beginGhostRace(data, source) {
+        var decoded = decodeGhostToken(data.ghost);
+        if (!isDecodedGhostUsable(decoded)) {
+            throw new Error("ghost grid mismatch");
+        }
+        if (source) activeRaceSource = source;
+        closeLeaderboardModal(false);
+        // Direct ghost race: allow this board even if locally locked.
+        unlockMode(data.mode, false);
+        mode = data.mode;
+        if (data.mode === "daily") {
+            dailyDay = data.day;
+        }
+        activeRaceSeedDay = data.day;
+        challengeTarget = null;
+        lastRunBeatTarget = false;
+
+        linkGhostData = decoded;
+        linkGhostMode = data.mode;
+        linkGhostDay = data.mode === "daily" ? data.day : null;
+        linkGhostBeat = null;
+        linkGhostSession = true;
+        syncToggles();
+        refreshMenu();
+        startRun();
+    }
+
     function raceFromLeaderboard(row, btn) {
         if (!row || !row.id) {
             return;
@@ -5390,7 +5578,8 @@ import {
             btn.disabled = true;
         }
         setText($("lbNote"), "loading ghost…");
-        fetch("/api/ghost/" + encodeURIComponent(row.id), {
+        var url = "/api/ghost/" + encodeURIComponent(row.id) + (row.v ? "?v=" + encodeURIComponent(String(row.v)) : "");
+        fetch(url, {
             credentials: "same-origin",
             headers: { "Accept": "application/json" }
         }).then(function (res) {
@@ -5402,29 +5591,7 @@ import {
             if (!data || (data.mode !== "daily" && data.mode !== "sprint") || typeof data.ghost !== "string") {
                 throw new Error("ghost shape");
             }
-            var decoded = decodeGhostToken(data.ghost);
-            if (!isDecodedGhostUsable(decoded)) {
-                throw new Error("ghost grid mismatch");
-            }
-
-            closeLeaderboardModal(false);
-            // Direct ghost race: allow this board even if locally locked, without touching saved ghost pref.
-            unlockMode(data.mode, false);
-            mode = data.mode;
-            if (data.mode === "daily") {
-                dailyDay = data.day;
-            }
-            activeRaceSeedDay = data.day;
-            challengeTarget = null;
-            lastRunBeatTarget = false;
-
-            linkGhostData = decoded;
-            linkGhostMode = data.mode;
-            linkGhostDay = data.mode === "daily" ? dailyDay : null;
-            linkGhostBeat = null;
-            linkGhostSession = true;
-            syncToggles();
-            startRun();
+            beginGhostRace(data, "leaderboard");
         }).catch(function () {
             if (btn) {
                 btn.disabled = false;
@@ -5433,7 +5600,272 @@ import {
         });
     }
 
+    function startRaceLinkLoad(raceId) {
+        if (!raceId || !/^[A-Z2-7]{8}$/.test(raceId)) {
+            return;
+        }
+        fetch("/api/ghost/" + encodeURIComponent(raceId), {
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Accept": "application/json" }
+        }).then(function (res) {
+            if (!res.ok) {
+                throw new Error("race ghost http " + res.status);
+            }
+            return res.json();
+        }).then(function (data) {
+            if (!data || (data.mode !== "daily" && data.mode !== "sprint") || !isValidDayString(data.day)) {
+                throw new Error("race ghost shape");
+            }
+            beginGhostRace(data, activeRaceSource || "r-link");
+        }).catch(function () {
+            // Invalid/unavailable ghost link: land on menu cleanly with default mode.
+            refreshMenu();
+        });
+    }
+
+    /* ---------- invisible Turnstile (execution: "execute", pre-run prefetch) ---------- */
+
+    function turnstileSitekey() {
+        var host = String(window.location.hostname || "").toLowerCase();
+        if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || /\.localhost$/.test(host)) {
+            return "1x00000000000000000000AA";
+        }
+        return "0x4AAAAAAHGmCadGYXrbFDvo";
+    }
+
+    function makeTurnstileError(msg) {
+        var err = new Error(msg || "turnstile error");
+        err.isTurnstile = true;
+        return err;
+    }
+
+    function withTimeout(promise, ms) {
+        return new Promise(function (resolve, reject) {
+            var timer = window.setTimeout(function () {
+                reject(makeTurnstileError("turnstile timeout"));
+            }, ms);
+            promise.then(function (value) {
+                window.clearTimeout(timer);
+                resolve(value);
+            }, function (err) {
+                window.clearTimeout(timer);
+                reject(err);
+            });
+        });
+    }
+
+    function safeResetTurnstile() {
+        if (window.turnstile && turnstileWidgetId !== null) {
+            try {
+                window.turnstile.reset(turnstileWidgetId);
+            } catch (e) {
+                // Ignore reset failures.
+            }
+        }
+    }
+
+    function loadTurnstileScript() {
+        if (window.turnstile && typeof window.turnstile.render === "function") {
+            return Promise.resolve();
+        }
+        if (turnstileScriptPromise) {
+            return turnstileScriptPromise;
+        }
+        turnstileScriptPromise = new Promise(function (resolve, reject) {
+            var existing = document.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]');
+            if (existing) {
+                var checkExisting = window.setInterval(function () {
+                    if (window.turnstile && typeof window.turnstile.render === "function") {
+                        window.clearInterval(checkExisting);
+                        resolve();
+                    }
+                }, 100);
+                window.setTimeout(function () {
+                    window.clearInterval(checkExisting);
+                    if (window.turnstile && typeof window.turnstile.render === "function") {
+                        resolve();
+                    } else {
+                        turnstileScriptPromise = null;
+                        reject(makeTurnstileError("turnstile load timeout"));
+                    }
+                }, 12000);
+                return;
+            }
+            var s = document.createElement("script");
+            s.addEventListener("load", function () {
+                if (window.turnstile && typeof window.turnstile.render === "function") {
+                    resolve();
+                } else {
+                    turnstileScriptPromise = null;
+                    reject(makeTurnstileError("turnstile missing"));
+                }
+            }, { once: true });
+            s.addEventListener("error", function () {
+                turnstileScriptPromise = null;
+                reject(makeTurnstileError("turnstile load failed"));
+            }, { once: true });
+            s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+            s.async = true;
+            s.defer = true;
+            document.head.appendChild(s);
+        });
+        return turnstileScriptPromise;
+    }
+
+    function ensureTurnstileWidget() {
+        return loadTurnstileScript().then(function () {
+            var box = $("turnstileBox");
+            if (!box || !window.turnstile || typeof window.turnstile.render !== "function") {
+                throw makeTurnstileError("turnstile unavailable");
+            }
+            if (turnstileWidgetId !== null && box.hasChildNodes()) {
+                return turnstileWidgetId;
+            }
+            if (turnstileWidgetId !== null) {
+                try { window.turnstile.remove(turnstileWidgetId); } catch (e) {}
+                turnstileWidgetId = null;
+            }
+            box.replaceChildren();
+            turnstileWidgetId = window.turnstile.render(box, {
+                sitekey: turnstileSitekey(),
+                action: "leaderboard",
+                execution: "execute",
+                appearance: "interaction-only",
+                callback: function (token) {
+                    if (tsActiveAttempt) {
+                        tsActiveAttempt.succeed(String(token || ""));
+                    }
+                },
+                "error-callback": function () {
+                    if (tsActiveAttempt) {
+                        tsActiveAttempt.fail("turnstile error");
+                    }
+                },
+                "expired-callback": function () {
+                    tsReadyToken = null;
+                    tsTokenAt = 0;
+                    if (tsActiveAttempt) {
+                        tsActiveAttempt.fail("turnstile expired");
+                    }
+                }
+            });
+            return turnstileWidgetId;
+        });
+    }
+
+    function mintTurnstileOnce(epoch) {
+        if (epoch !== tsCancelEpoch) {
+            return Promise.reject(makeTurnstileError("turnstile cancelled"));
+        }
+        return ensureTurnstileWidget().then(function () {
+            if (epoch !== tsCancelEpoch) {
+                throw makeTurnstileError("turnstile cancelled");
+            }
+            return new Promise(function (resolve, reject) {
+                var settled = false;
+                var timer = window.setTimeout(function () {
+                    if (settled) return;
+                    settled = true;
+                    tsActiveAttempt = null;
+                    safeResetTurnstile();
+                    reject(makeTurnstileError("turnstile timeout"));
+                }, 14000);
+
+                var attempt = {
+                    succeed: function (token) {
+                        if (settled) return;
+                        settled = true;
+                        window.clearTimeout(timer);
+                        tsActiveAttempt = null;
+                        if (!token) {
+                            reject(makeTurnstileError("empty token"));
+                        } else {
+                            resolve(token);
+                        }
+                    },
+                    fail: function (msg) {
+                        if (settled) return;
+                        settled = true;
+                        window.clearTimeout(timer);
+                        tsActiveAttempt = null;
+                        safeResetTurnstile();
+                        reject(makeTurnstileError(msg));
+                    }
+                };
+                tsActiveAttempt = attempt;
+                try {
+                    // execution: "execute" requires an explicit execute() call.
+                    window.turnstile.execute(turnstileWidgetId);
+                } catch (e) {
+                    attempt.fail("turnstile execute failed");
+                }
+            });
+        });
+    }
+
+    function enqueueTurnstileMint(epoch) {
+        var run = tsQueue.then(function () {
+            return mintTurnstileOnce(epoch);
+        });
+        tsQueue = run.catch(function () {});
+        return run;
+    }
+
+    function mintTurnstileWithRetry() {
+        var epoch = tsCancelEpoch;
+        return enqueueTurnstileMint(epoch).catch(function (firstErr) {
+            if (epoch !== tsCancelEpoch) {
+                throw firstErr;
+            }
+            safeResetTurnstile();
+            return enqueueTurnstileMint(epoch);
+        });
+    }
+
+    // Pre-run background token warm-up on Game Over; errors swallowed so console stays clean.
+    function prefetchTurnstile() {
+        if (tsReadyToken && Date.now() - tsTokenAt < TS_TOKEN_TTL_MS) {
+            return;
+        }
+        tsReadyToken = null;
+        tsTokenAt = 0;
+        if (tsPrefetchInflight) {
+            return;
+        }
+        var pending = mintTurnstileWithRetry().then(function (tok) {
+            if (tsPrefetchInflight === pending) {
+                tsPrefetchInflight = null;
+            }
+            if (tok && screen === "over") {
+                tsReadyToken = tok;
+                tsTokenAt = Date.now();
+            }
+            return tok || null;
+        }, function () {
+            if (tsPrefetchInflight === pending) {
+                tsPrefetchInflight = null;
+            }
+            return null;
+        });
+        tsPrefetchInflight = pending;
+    }
+
+    function resetTurnstileForRetry() {
+        tsReadyToken = null;
+        tsTokenAt = 0;
+        safeResetTurnstile();
+    }
+
     function cleanupTurnstileWidget() {
+        tsReadyToken = null;
+        tsTokenAt = 0;
+        tsCancelEpoch++;
+        if (tsActiveAttempt) {
+            var active = tsActiveAttempt;
+            tsActiveAttempt = null;
+            active.fail("turnstile cleaned up");
+        }
         if (window.turnstile && turnstileWidgetId !== null) {
             try {
                 window.turnstile.remove(turnstileWidgetId);
@@ -5448,112 +5880,520 @@ import {
         }
     }
 
-    function loadTurnstileScript() {
-        if (window.turnstile && typeof window.turnstile.render === "function") {
-            return Promise.resolve();
-        }
-        if (turnstileScriptPromise) {
-            return turnstileScriptPromise;
-        }
-        turnstileScriptPromise = new Promise(function (resolve, reject) {
-            var existing = document.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]');
-            var s = existing || document.createElement("script");
-            s.addEventListener("load", function () {
-                if (window.turnstile && typeof window.turnstile.render === "function") {
-                    resolve();
-                } else {
-                    turnstileScriptPromise = null;
-                    reject(new Error("turnstile missing"));
-                }
-            }, { once: true });
-            s.addEventListener("error", function () {
-                turnstileScriptPromise = null;
-                reject(new Error("turnstile load failed"));
-            }, { once: true });
-            if (!existing) {
-                s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-                s.async = true;
-                s.defer = true;
-                document.head.appendChild(s);
-            }
-        });
-        return turnstileScriptPromise;
+    function cancelPostFlow() {
+        postInFlight = false;
+        postAttemptSeq++;
+        cleanupTurnstileWidget();
     }
 
-    function getTurnstileToken() {
-        return loadTurnstileScript().then(function () {
-            return new Promise(function (resolve, reject) {
-                var box = $("turnstileBox");
-                cleanupTurnstileWidget();
-                if (box && typeof box.scrollIntoView === "function") {
-                    try {
-                        box.scrollIntoView({ block: "center" });
-                    } catch (e) {
-                        box.scrollIntoView();
-                    }
-                }
-                var settled = false;
-                var timer = setTimeout(function () {
-                    if (settled) {
-                        return;
-                    }
-                    settled = true;
-                    resetTurnstileBeforeRetry();
-                    cleanupTurnstileWidget();
-                    var timeoutErr = new Error("turnstile timeout");
-                    timeoutErr.isTurnstile = true;
-                    reject(timeoutErr);
-                }, TURNSTILE_TIMEOUT_MS);
-                var failTurnstile = function (msg) {
-                    if (settled) {
-                        return;
-                    }
-                    settled = true;
-                    clearTimeout(timer);
-                    resetTurnstileBeforeRetry();
-                    cleanupTurnstileWidget();
-                    var err = new Error(msg);
-                    err.isTurnstile = true;
-                    reject(err);
-                };
-                try {
-                    turnstileWidgetId = window.turnstile.render(box, {
-                        sitekey: "0x4AAAAAAHGmCadGYXrbFDvo",
-                        action: "leaderboard",
-                        callback: function (token) {
-                            if (settled) {
-                                return;
-                            }
-                            settled = true;
-                            clearTimeout(timer);
-                            resolve(token);
-                        },
-                        "error-callback": function () {
-                            failTurnstile("turnstile error");
-                        },
-                        "expired-callback": function () {
-                            failTurnstile("turnstile expired");
-                        }
-                    });
-                } catch (e) {
-                    failTurnstile("turnstile render failed");
+    function acquireTokenForPost(forceFresh) {
+        if (!forceFresh && tsReadyToken && Date.now() - tsTokenAt < TS_TOKEN_TTL_MS) {
+            var ready = tsReadyToken;
+            tsReadyToken = null;
+            tsTokenAt = 0;
+            return Promise.resolve(ready);
+        }
+        tsReadyToken = null;
+        tsTokenAt = 0;
+        var p;
+        if (!forceFresh && tsPrefetchInflight) {
+            p = tsPrefetchInflight.then(function (tok) {
+                tsReadyToken = null;
+                tsTokenAt = 0;
+                return tok || mintTurnstileWithRetry();
+            });
+        } else {
+            p = mintTurnstileWithRetry();
+        }
+        return withTimeout(p, TURNSTILE_POST_WAIT_MS);
+    }
+
+    /* ---------- arcade tag picker (3 slots, no text <input>) ---------- */
+
+    function tagSlotElement(i) {
+        var slots = $("tagPicker") ? $("tagPicker").querySelectorAll(".tag-slot") : [];
+        return slots[i] || $("tagScoreFallback") || document.body;
+    }
+
+    function currentTagString() {
+        return tagChars.join("");
+    }
+
+    function renderTagPicker() {
+        var picker = $("tagPicker");
+        if (!picker) return;
+        var slots = picker.querySelectorAll(".tag-slot");
+        slots.forEach(function (el, i) {
+            var ch = tagChars[i] || "A";
+            el.textContent = ch;
+            el.disabled = tagPickerDisabled;
+            var selected = i === tagSlotIndex;
+            el.classList.toggle("selected", selected);
+            el.setAttribute("aria-pressed", String(selected));
+            el.setAttribute(
+                "aria-label",
+                "Tag slot " + (i + 1) + ": " + ch + (selected ? ", selected" : "")
+            );
+        });
+        var upBtn = $("tagStepUpBtn");
+        var downBtn = $("tagStepDownBtn");
+        if (upBtn) upBtn.disabled = tagPickerDisabled;
+        if (downBtn) downBtn.disabled = tagPickerDisabled;
+    }
+
+    function resetTagPicker() {
+        var saved = String(store.get(TAG_STORE_KEY, "") || "").toUpperCase();
+        if (!/^[A-Z0-9]{3}$/.test(saved)) {
+            saved = "AAA";
+        }
+        tagChars = [saved[0], saved[1], saved[2]];
+        tagSlotIndex = 0;
+        tagPickerDisabled = false;
+        tagSwipeState = null;
+        renderTagPicker();
+
+        ["postShareBtn", "postCopyBtn", "copyResultBtn"].forEach(function (id) {
+            var b = $(id);
+            if (b && b.__copyTimer) {
+                window.clearTimeout(b.__copyTimer);
+                b.__copyTimer = 0;
+            }
+            if (b && id !== "copyResultBtn") {
+                b.textContent = id === "postShareBtn" ? "share" : "copy result";
+                b.classList.remove("copied");
+            }
+        });
+    }
+
+    function setTagPickerDisabled(disabled) {
+        tagPickerDisabled = Boolean(disabled);
+        renderTagPicker();
+    }
+
+    function selectTagSlot(index, moveFocus) {
+        if (tagPickerDisabled) return;
+        tagSlotIndex = Math.max(0, Math.min(2, index));
+        renderTagPicker();
+        if (moveFocus) {
+            var el = tagSlotElement(tagSlotIndex);
+            if (el && typeof el.focus === "function") {
+                try { el.focus({ preventScroll: true }); } catch (e) {}
+            }
+        }
+    }
+
+    function stepTagSlot(delta) {
+        if (tagPickerDisabled) return;
+        var pos = TAG_CHARS.indexOf(tagChars[tagSlotIndex]);
+        if (pos < 0) pos = 0;
+        var next = (pos + delta) % TAG_CHARS.length;
+        if (next < 0) next += TAG_CHARS.length;
+        tagChars[tagSlotIndex] = TAG_CHARS[next];
+        renderTagPicker();
+    }
+
+    function typeIntoTagPicker(ch) {
+        if (tagPickerDisabled) return;
+        var upper = String(ch || "").toUpperCase();
+        if (!/^[A-Z0-9]$/.test(upper)) return;
+        tagChars[tagSlotIndex] = upper;
+        tagSlotIndex = Math.min(2, tagSlotIndex + 1);
+        renderTagPicker();
+    }
+
+    function isPostUiFocused() {
+        var bar = $("postBar");
+        var active = document.activeElement;
+        return Boolean(bar && !bar.hidden && active && bar.contains(active));
+    }
+
+    function handlePostBarKeydown(e) {
+        if (e.metaKey || e.ctrlKey || e.altKey) {
+            return;
+        }
+        if (e.key === "Tab") {
+            return; // allow normal focus traversal out of the post bar
+        }
+        var key = e.key;
+        // Stop all game keyboard shortcuts (H, R, Space, steering arrows) while post UI has focus.
+        e.stopPropagation();
+
+        if (/^[a-zA-Z0-9]$/.test(key)) {
+            e.preventDefault();
+            if (!e.repeat && !tagPickerDisabled) {
+                typeIntoTagPicker(key);
+            }
+            return;
+        }
+        if (key === "Backspace") {
+            e.preventDefault();
+            if (!tagPickerDisabled) {
+                tagSlotIndex = Math.max(0, tagSlotIndex - 1);
+                renderTagPicker();
+            }
+            return;
+        }
+        if (key === "ArrowUp" || key === "ArrowRight") {
+            e.preventDefault();
+            if (!e.repeat) stepTagSlot(1);
+            return;
+        }
+        if (key === "ArrowDown" || key === "ArrowLeft") {
+            e.preventDefault();
+            if (!e.repeat) stepTagSlot(-1);
+            return;
+        }
+        if (key === "Enter") {
+            e.preventDefault();
+            if (!e.repeat && !tagPickerDisabled) {
+                postCurrentScore();
+            }
+            return;
+        }
+        if (key === " " || e.code === "Space") {
+            e.preventDefault();
+        }
+    }
+
+    function wireTagPicker() {
+        resetTagPicker();
+        var picker = $("tagPicker");
+        if (!picker) return;
+
+        picker.querySelectorAll(".tag-slot").forEach(function (el) {
+            var idx = Number(el.getAttribute("data-slot")) || 0;
+
+            el.addEventListener("pointerdown", function (e) {
+                if (tagPickerDisabled) return;
+                selectTagSlot(idx, false);
+                tagSwipeState = { slot: idx, startY: e.clientY, lastY: e.clientY, swiped: false };
+                try { el.setPointerCapture(e.pointerId); } catch (captureErr) {}
+            });
+            el.addEventListener("pointermove", function (e) {
+                if (!tagSwipeState || tagSwipeState.slot !== idx || tagPickerDisabled) return;
+                var totalDy = e.clientY - tagSwipeState.startY;
+                if (Math.abs(totalDy) >= 24) {
+                    tagSwipeState.swiped = true;
+                    tagSwipeState.startY = e.clientY;
+                    stepTagSlot(totalDy < 0 ? 1 : -1);
                 }
             });
+            ["pointerup", "pointercancel"].forEach(function (type) {
+                el.addEventListener(type, function () {
+                    tagSwipeState = null;
+                });
+            });
+            el.addEventListener("click", function () {
+                if (tagPickerDisabled) return;
+                selectTagSlot(idx, false);
+            });
+            el.addEventListener("touchstart", function (e) {
+                e.stopPropagation();
+            }, { passive: true });
+        });
+
+        $("tagStepUpBtn").addEventListener("click", function () {
+            stepTagSlot(1);
+        });
+        $("tagStepDownBtn").addEventListener("click", function () {
+            stepTagSlot(-1);
+        });
+
+        $("postBar").addEventListener("keydown", handlePostBarKeydown);
+        $("postBar").addEventListener("keyup", function (e) {
+            if (e.key === " " || e.code === "Space" || e.key === "Enter") {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        });
+        // Prevent touch swipe trackers elsewhere from acting on picker gestures.
+        $("postBar").addEventListener("touchmove", function (e) {
+            e.stopPropagation();
+        }, { passive: true });
+    }
+
+    /* ---------- post score & /r/ share actions ---------- */
+
+    function formatSprintShareTime(ms) {
+        return (Math.max(0, Math.round(Number(ms) || 0)) / 1000).toFixed(2) + "s";
+    }
+
+    function postedShareUrl() {
+        return lastPostedRun && lastPostedRun.id
+            ? SHARE_ORIGIN + "r/" + encodeURIComponent(lastPostedRun.id)
+            : "";
+    }
+
+    function postedShareText() {
+        if (!lastPostedRun) return "";
+        var r = lastPostedRun;
+        if (r.mode === "sprint") {
+            return "#" + r.rank + " on applegeese sprint · " + formatSprintShareTime(r.timeMs) + " · race my ghost";
+        }
+        return "#" + r.rank + " on applegeese daily #" + dailyNumberForDay(r.day) + " · " + r.score + " · race my ghost";
+    }
+
+    function buildTraceEmojiGrid(trace) {
+        var cells = [];
+        for (var k = 0; k < 64; k++) cells.push(0);
+        if (Array.isArray(trace) && trace.length) {
+            for (var i = 0; i < trace.length; i++) {
+                var p = trace[i];
+                if (!p || typeof p.x !== "number" || typeof p.y !== "number") continue;
+                var gx = Math.floor(p.x / 2);
+                var gy = Math.floor(p.y / 2);
+                if (gx < 0 || gy < 0 || gx > 7 || gy > 7) continue;
+                cells[gy * 8 + gx] = 1;
+            }
+            var last = trace[trace.length - 1];
+            var hx = Math.max(0, Math.min(7, Math.floor(last.x / 2)));
+            var hy = Math.max(0, Math.min(7, Math.floor(last.y / 2)));
+            cells[hy * 8 + hx] = 2;
+        }
+        var lines = [];
+        for (var y = 0; y < 8; y++) {
+            var row = "";
+            for (var x = 0; x < 8; x++) {
+                var v = cells[y * 8 + x];
+                row += v === 2 ? "🟥" : (v === 1 ? "⬜" : "⬛");
+            }
+            lines.push(row);
+        }
+        return lines.join("\n");
+    }
+
+    function flashActionCopied(btn, restoreLabel) {
+        if (!btn) return;
+        if (btn.__copyTimer) window.clearTimeout(btn.__copyTimer);
+        btn.textContent = "copied";
+        btn.classList.add("copied");
+        btn.__copyTimer = window.setTimeout(function () {
+            btn.textContent = restoreLabel;
+            btn.classList.remove("copied");
+            btn.__copyTimer = 0;
+        }, 1600);
+    }
+
+    function sharePostedRun() {
+        if (!lastPostedRun || !lastPostedRun.id) return;
+        recordRunShare(lastPostedRun.id);
+        var text = postedShareText();
+        var url = postedShareUrl();
+        if (navigator.share) {
+            track("share", "native");
+            navigator.share({ text: text, url: url }).catch(function (err) {
+                if (!err || err.name !== "AbortError") {
+                    copyTextAsync(text + "\n" + url).then(function (ok) {
+                        if (ok) {
+                            track("share", "copy");
+                            flashActionCopied($("postShareBtn"), "share");
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        copyTextAsync(text + "\n" + url).then(function (ok) {
+            if (ok) {
+                track("share", "copy");
+                flashActionCopied($("postShareBtn"), "share");
+            } else {
+                setText($("postStatus"), "copy failed");
+            }
         });
     }
 
-    function resetTurnstileBeforeRetry() {
-        if (window.turnstile && turnstileWidgetId !== null) {
-            try {
-                window.turnstile.reset(turnstileWidgetId);
-            } catch (e) {
-                // Ignore reset failures.
-            }
+    function copyPostedWordleResult(btn) {
+        if (!lastPostedRun || !lastPostedRun.id) {
+            return Promise.resolve();
         }
+        recordRunShare(lastPostedRun.id);
+        var r = lastPostedRun;
+        var line1 = r.mode === "sprint"
+            ? "applegeese sprint · " + formatSprintShareTime(r.timeMs) + " · #" + r.rank
+            : "applegeese daily #" + dailyNumberForDay(r.day) + " · " + r.score + " · #" + r.rank;
+        var text = line1 + "\n" + buildTraceEmojiGrid(r.trace) + "\n" + postedShareUrl();
+        var restoreLabel = btn && btn.id !== "postCopyBtn" && btn.id !== "copyResultBtn" ? btn.textContent : "copy result";
+        return copyTextAsync(text).then(function (ok) {
+            if (ok) {
+                if (btn && btn.id === "postCopyBtn") {
+                    track("share", "copy");
+                }
+                flashActionCopied(btn, restoreLabel);
+                if (btn === $("copyResultBtn")) {
+                    setText($("shareNote"), "copied");
+                }
+            } else {
+                flashShareNote("select card text to copy");
+            }
+        });
+    }
+
+    /* ---------- run tickets, player reports & post score ---------- */
+
+    function hidePostBarOffline() {
+        var bar = $("postBar");
+        if (bar) bar.hidden = true;
+        setText($("shareNote"), "offline run · can't rank");
+        cleanupTurnstileWidget();
+    }
+
+    function setupRunTicket() {
+        var seedDay = game && game.seedDay
+            ? game.seedDay
+            : (mode === "daily" ? dailyDay : utcDayKey(0));
+        runTicketEligibleForRun = Boolean(
+            !reviewSession &&
+            (mode === "daily" || mode === "sprint") &&
+            (seedDay === utcDayKey(0) || seedDay === utcDayKey(-1))
+        );
+        currentRunTicket = null;
+        currentRunTicketPromise = null;
+        runTicketFailed = false;
+        var seq = ++ticketFetchSeq;
+
+        if (!runTicketEligibleForRun) {
+            return;
+        }
+
+        // Non-blocking ticket request at run start; gameplay never waits on it.
+        currentRunTicketPromise = fetch("/api/post/start", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: mode, day: seedDay, player: getPlayerId() })
+        }).then(function (res) {
+            if (!res.ok) return null;
+            return res.json().catch(function () { return null; });
+        }).then(function (data) {
+            var t = data && typeof data.ticket === "string" ? data.ticket : null;
+            if (seq !== ticketFetchSeq) return t;
+            currentRunTicket = t;
+            if (!t) {
+                runTicketFailed = true;
+                if (screen === "over" && runTicketEligibleForRun && !lastPostedRun) {
+                    hidePostBarOffline();
+                }
+            }
+            return t;
+        }).catch(function () {
+            if (seq !== ticketFetchSeq) return null;
+            runTicketFailed = true;
+            currentRunTicket = null;
+            if (screen === "over" && runTicketEligibleForRun && !lastPostedRun) {
+                hidePostBarOffline();
+            }
+            return null;
+        });
+    }
+
+    function getTicketForRunStart() {
+        if (currentRunTicket) return Promise.resolve(currentRunTicket);
+        if (currentRunTicketPromise) {
+            return withTimeout(currentRunTicketPromise, 6000).then(function (t) {
+                return t || currentRunTicket || null;
+            }).catch(function () { return null; });
+        }
+        return Promise.resolve(null);
+    }
+
+    function openReportPicker(runId, tag) {
+        if (!runId || !lbModalOpen) return;
+        pendingReportId = String(runId);
+        setText($("lbReportLabel"), "report " + (tag || "run") + "?");
+        $("lbReportBar").hidden = false;
+        $("lbReportBar").querySelectorAll("[data-report-reason]").forEach(function (b) {
+            b.disabled = false;
+        });
+    }
+
+    function closeReportPicker() {
+        pendingReportId = null;
+        var bar = $("lbReportBar");
+        if (bar) bar.hidden = true;
+    }
+
+    function submitReport(reason, btn) {
+        var id = pendingReportId;
+        if (!id || lbModalOpen === false) return;
+        $("lbReportBar").querySelectorAll("[data-report-reason]").forEach(function (b) {
+            b.disabled = true;
+        });
+        fetch("/api/post/report", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: id, reason: reason, player: getPlayerId() })
+        }).then(function (res) {
+            return res.json().catch(function () { return null; }).then(function (data) {
+                return { ok: res.ok && Boolean(data && data.ok), data: data };
+            });
+        }).then(function (out) {
+            closeReportPicker();
+            if (out.ok) {
+                setText($("lbNote"), "reported");
+                window.setTimeout(function () {
+                    if (!lbModalOpen) return;
+                    loadLeaderboardModal(true).then(function () {
+                        if (lbModalOpen) setText($("lbNote"), "reported");
+                    });
+                }, 700);
+            } else {
+                setText($("lbNote"), out.data && out.data.error === "rate limited" ? "rate limited" : "could not report");
+            }
+        }).catch(function () {
+            closeReportPicker();
+            setText($("lbNote"), "could not report");
+        });
+    }
+
+    function recordRunShare(runId) {
+        try {
+            if (!runId) return;
+            fetch("/api/post/share", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: runId, player: getPlayerId() })
+            }).catch(function () {});
+        } catch (e) {}
+    }
+
+    function startReviewLinkLoad(reviewId) {
+        if (!reviewId || !/^[A-Z2-7]{8}$/.test(reviewId)) {
+            showView("menu");
+            return;
+        }
+        // Admin-only watch: sends bearer token from localStorage; non-admins get 404 and menu.
+        var adminTok = store.get("gooseAdminToken", "");
+        var reviewHeaders = { "Accept": "application/json" };
+        if (adminTok) {
+            reviewHeaders["Authorization"] = "Bearer " + adminTok;
+        }
+        fetch("/api/admin/ghost/" + encodeURIComponent(reviewId), {
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: reviewHeaders
+        }).then(function (res) {
+            if (!res.ok) {
+                throw new Error("admin ghost http " + res.status);
+            }
+            return res.json();
+        }).then(function (data) {
+            if (!data || (data.mode !== "daily" && data.mode !== "sprint") || !isValidDayString(data.day)) {
+                throw new Error("review shape");
+            }
+            reviewSession = true;
+            beginGhostRace(data, null);
+        }).catch(function () {
+            reviewSession = false;
+            showView("menu");
+            refreshMenu();
+        });
     }
 
     function postCurrentScore() {
-        if (postInFlight || !game || !result || $("postBar").hidden) {
+        if (postInFlight || !game || !result || $("postBar").hidden || reviewSession) {
             return;
         }
         var runMode = result.mode || mode;
@@ -5563,94 +6403,181 @@ import {
             return;
         }
 
-        var tagInput = $("tagInput");
-        var btn = $("postScoreBtn");
-        var tag = String(tagInput.value || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
-        tagInput.value = tag;
+        var tag = currentTagString().toUpperCase();
         if (!/^[A-Z0-9]{3}$/.test(tag)) {
             setText($("postStatus"), "3 letters or digits");
-            tagInput.focus();
+            tagSlotElement(tagSlotIndex).focus({ preventScroll: true });
             return;
         }
         store.set(TAG_STORE_KEY, tag);
 
-        var postDay = isDaily ? (result.day || result.runDay) : (result.runDay || utcDayKey(0));
+        var postDay = result.runDay || (isDaily ? (result.day || utcDayKey(0)) : utcDayKey(0));
         var inputs = Array.isArray(result.inputs) ? result.inputs : (game.inputs || []);
 
         postInFlight = true;
         var attemptId = ++postAttemptSeq;
+        var btn = $("postScoreBtn");
         btn.disabled = true;
         btn.textContent = "posting";
-        tagInput.disabled = true;
+        setTagPickerDisabled(true);
+        $("postActions").hidden = true;
         setText($("postStatus"), "verifying…");
 
-        getTurnstileToken().then(function (token) {
-            if (attemptId !== postAttemptSeq) {
-                return null;
-            }
-            setText($("postStatus"), "sending…");
-            return fetch("/api/score", {
-                method: "POST",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    mode: runMode,
-                    day: postDay,
-                    tag: tag,
-                    inputs: inputs,
-                    ghost: result.ghostToken || "",
-                    turnstile: token
-                })
-            }).then(function (res) {
-                return res.json().catch(function () { return null; }).then(function (data) {
-                    return { ok: res.ok && Boolean(data && data.ok), data: data };
+        function sendWithTicket(forceFreshToken) {
+            var ticketP = forceFreshToken ? Promise.resolve(currentRunTicket) : getTicketForRunStart();
+            return Promise.all([ticketP, acquireTokenForPost(forceFreshToken)]).then(function (vals) {
+                var ticketVal = vals[0];
+                var tsToken = vals[1];
+                if (attemptId !== postAttemptSeq) {
+                    return { stale: true };
+                }
+                if (!ticketVal) {
+                    var tfErr = new Error("ticket unavailable");
+                    tfErr.isTicketFailure = true;
+                    throw tfErr;
+                }
+                setText($("postStatus"), "sending…");
+                return fetch("/api/post/score", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        mode: runMode,
+                        day: postDay,
+                        tag: tag,
+                        player: getPlayerId(),
+                        ticket: ticketVal,
+                        inputs: inputs,
+                        turnstile: tsToken
+                    })
+                }).then(function (res) {
+                    return res.json().catch(function () { return null; }).then(function (data) {
+                        var ok = Boolean(res.ok && data && data.ok);
+                        var errCode = data && typeof data.error === "string" ? data.error : "";
+                        return {
+                            ok: ok,
+                            stale: false,
+                            data: data,
+                            verifyFailed: !ok && (errCode === "verification failed"),
+                            ticketFailed: !ok && (errCode.indexOf("ticket") !== -1 || errCode === "too fast")
+                        };
+                    });
                 });
             });
+        }
+
+        sendWithTicket(false).then(function (out) {
+            if (out && (out.stale || out.ok || !out.verifyFailed || !currentRunTicket)) return out;
+            // Turnstile token rejected by server: reset and retry once (ticket not consumed on Turnstile 403).
+            resetTurnstileForRetry();
+            setText($("postStatus"), "verifying…");
+            return sendWithTicket(true);
+        }, function (err) {
+            if (attemptId !== postAttemptSeq) return { stale: true };
+            if (err && err.isTicketFailure) {
+                var tfe = new Error("ticket failure");
+                tfe.isTicketFailure = true;
+                throw tfe;
+            }
+            if (err && err.isTurnstile) {
+                resetTurnstileForRetry();
+                setText($("postStatus"), "verifying…");
+                return sendWithTicket(true);
+            }
+            throw err;
         }).then(function (out) {
-            if (attemptId !== postAttemptSeq || !out) {
+            if (attemptId !== postAttemptSeq || !out || out.stale) {
                 return;
             }
             if (out.ok) {
                 var d = out.data;
-                var msg = "rank #" + d.rank;
-                if (typeof d.score === "number") {
-                    msg += " · " + d.score;
-                } else if (typeof d.timeMs === "number") {
-                    msg += " · " + formatSprintTime(d.timeMs);
-                }
-                setText($("postStatus"), msg);
+                currentRunTicket = null;
+                postInFlight = false;
                 saveLbOwnId(runMode, postDay, d.id);
                 invalidateLbCache(runMode, postDay);
                 cleanupTurnstileWidget();
-                // Keep disabled after success.
+                setTagPickerDisabled(true);
                 btn.disabled = true;
                 btn.textContent = "posted";
-                tagInput.disabled = false;
-                postInFlight = false;
+
+                if (d.status === "review") {
+                    // Flagged run: show "under review" instead of a rank.
+                    lastPostedRun = null;
+                    $("postActions").hidden = true;
+                    setText($("postStatus"), "under review");
+                    track("post", runMode);
+                    return;
+                }
+
+                var dayPhrase = postDay === utcDayKey(0)
+                    ? "today's "
+                    : (postDay === utcDayKey(-1) ? "yesterday's " : "");
+                var rankNum = Number(d.rank) || 1;
+                var msg;
+                if (typeof d.score === "number") {
+                    msg = "posted · #" + rankNum + " on " + dayPhrase + "daily · " + d.score;
+                } else {
+                    var timeVal = typeof d.timeMs === "number" ? d.timeMs : result.timeMs;
+                    msg = "posted · #" + rankNum + " on " + dayPhrase + "sprint · " + formatSprintShareTime(timeVal);
+                }
+                setText($("postStatus"), msg);
+
+                lastPostedRun = {
+                    rank: rankNum,
+                    id: String(d.id || ""),
+                    mode: runMode,
+                    score: typeof d.score === "number" ? d.score : result.score,
+                    timeMs: typeof d.timeMs === "number" ? d.timeMs : result.timeMs,
+                    day: postDay,
+                    tag: tag,
+                    trace: Array.isArray(result.trace) ? result.trace : []
+                };
+                $("postActions").hidden = !lastPostedRun.id;
+                track("post", runMode);
                 updateMenuTopRow();
                 return;
             }
 
-            var errMsg = "could not post";
-            if (out.data && typeof out.data.error === "string" && out.data.error) {
-                errMsg = out.data.error.slice(0, 32);
+            if (out.ticketFailed) {
+                hidePostBarOffline();
+                postInFlight = false;
+                track("post_fail", "other");
+                return;
             }
-            resetTurnstileBeforeRetry();
+
+            var errMsg = "couldn’t verify · try again";
+            var failReason = out.verifyFailed ? "verification" : "other";
+            if (out.data && typeof out.data.error === "string" && out.data.error && !out.verifyFailed) {
+                var rawErr = out.data.error;
+                failReason = rawErr === "rate limited" ? "rate limited" : (rawErr === "tag not allowed" ? "bad request" : "other");
+                errMsg = rawErr === "tag not allowed" ? "tag not allowed" : rawErr.slice(0, 32);
+            }
+            track("post_fail", failReason);
+            resetTurnstileForRetry();
             setText($("postStatus"), errMsg);
             btn.disabled = false;
             btn.textContent = "post";
-            tagInput.disabled = false;
+            setTagPickerDisabled(false);
             postInFlight = false;
+            prefetchTurnstile();
         }).catch(function (err) {
             if (attemptId !== postAttemptSeq) {
                 return;
             }
-            resetTurnstileBeforeRetry();
-            setText($("postStatus"), err && err.isTurnstile ? "verification failed" : "offline");
+            if (err && err.isTicketFailure) {
+                hidePostBarOffline();
+                postInFlight = false;
+                track("post_fail", "other");
+                return;
+            }
+            resetTurnstileForRetry();
+            track("post_fail", err && err.isTurnstile ? "turnstile" : "offline");
+            setText($("postStatus"), err && err.isTurnstile ? "couldn’t verify · try again" : "offline");
             btn.disabled = false;
             btn.textContent = "post";
-            tagInput.disabled = false;
+            setTagPickerDisabled(false);
             postInFlight = false;
+            prefetchTurnstile();
         });
     }
 
@@ -5868,6 +6795,7 @@ import {
             window.clearTimeout(traceBtnTimer);
             btn.textContent = "saved";
             btn.classList.add("copied");
+            track("trace_save");
             flashShareNote("trace saved");
             traceBtnTimer = window.setTimeout(function () {
                 btn.textContent = "save trace";
@@ -6284,6 +7212,9 @@ import {
         if (e.metaKey || e.ctrlKey || e.altKey) {
             return;
         }
+        if (isPostUiFocused()) {
+            return;
+        }
         var key = e.key;
 
         if (lbModalOpen) {
@@ -6411,6 +7342,19 @@ import {
         if (screen === "over") {
             var overTag = e.target && e.target.tagName;
             var overInteractive = overTag === "BUTTON" || overTag === "A" || overTag === "INPUT" || overTag === "TEXTAREA";
+            // Typing a tag right after Game Over also works when focus starts on Play again / body.
+            if (
+                !$("postBar").hidden &&
+                !tagPickerDisabled &&
+                !e.repeat &&
+                /^[a-zA-Z0-9]$/.test(key) &&
+                (e.target === document.body || (e.target && e.target.id === "againBtn"))
+            ) {
+                e.preventDefault();
+                typeIntoTagPicker(key);
+                tagSlotElement(tagSlotIndex).focus({ preventScroll: true });
+                return;
+            }
             if (!overInteractive && (lower === "r" || key === " " || e.code === "Space" || key === "Enter")) {
                 e.preventDefault();
                 if (!e.repeat && performance.now() - gameOverShownAt >= RESTART_LOCKOUT_MS) {
@@ -6497,7 +7441,13 @@ import {
     window.addEventListener("resize", queueResize);
     window.addEventListener("orientationchange", queueResize);
     if (window.visualViewport) {
-        window.visualViewport.addEventListener("resize", queueResize);
+        window.visualViewport.addEventListener("resize", function () {
+            // Ignore viewport resizes on Game Over so that screen never reflows.
+            if (screen === "over" && !$("over").hidden) {
+                return;
+            }
+            queueResize();
+        });
     }
     if (window.ResizeObserver) {
         new window.ResizeObserver(queueResize).observe(boardWrap);
@@ -6559,6 +7509,100 @@ import {
         }
 
         window.requestAnimationFrame(frame);
+    }
+
+    /* ---------- lightweight anonymous analytics (batched sendBeacon) ---------- */
+
+    var ANALYTICS_URL = "/api/post/event";
+    var ANALYTICS_MAX_ENTRIES = 40;
+    var ANALYTICS_MAX_BYTES = 4096;
+
+    function track(event, dim) {
+        try {
+            if (reviewSession || !analyticsMap) return;
+            var e = String(event || "").slice(0, 32);
+            if (!e) return;
+            var d = dim === undefined || dim === null ? "" : String(dim).slice(0, 32);
+            var key = e + "\u0000" + d;
+            var entry = analyticsMap.get(key);
+            if (entry) {
+                entry.count = Math.min(500, entry.count + 1);
+            } else if (analyticsMap.size < 120) {
+                analyticsMap.set(key, { e: e, d: d, count: 1 });
+            }
+        } catch (err) {
+            // Analytics never affect gameplay.
+        }
+    }
+
+    function analyticsDevice() {
+        return (coarsePointerQuery.matches || (navigator.maxTouchPoints && navigator.maxTouchPoints > 0))
+            ? "touch"
+            : "desktop";
+    }
+
+    function analyticsStandalone() {
+        return Boolean(
+            (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+            window.navigator.standalone === true
+        );
+    }
+
+    function flushAnalyticsBeacon() {
+        try {
+            if (!analyticsMap || !analyticsMap.size || typeof navigator.sendBeacon !== "function") {
+                return;
+            }
+            var entries = Array.from(analyticsMap.values()).slice(0, ANALYTICS_MAX_ENTRIES);
+            var rows = entries.map(function (item) {
+                return [item.e, item.d, item.count];
+            });
+            var json = "";
+            for (;;) {
+                json = JSON.stringify({
+                    player: getPlayerId(),
+                    events: rows,
+                    device: analyticsDevice(),
+                    standalone: analyticsStandalone()
+                });
+                var byteLen = new TextEncoder().encode(json).length;
+                if (byteLen <= ANALYTICS_MAX_BYTES || rows.length <= 1) {
+                    break;
+                }
+                rows.pop();
+            }
+            // Remove only the entries we are flushing (leave any overflow beyond 40 queued).
+            entries.forEach(function (item) {
+                analyticsMap.delete(item.e + "\u0000" + item.d);
+            });
+            var blob = new Blob([json], { type: "application/json" });
+            navigator.sendBeacon(ANALYTICS_URL, blob);
+        } catch (err) {
+            // Never show errors or block lifecycle transitions.
+        }
+    }
+
+    function initAnalytics() {
+        try {
+            var sessionDim = initialSessionDim || (
+                analyticsStandalone() ? "pwa" : (directLinkView ? "ghost-link" : "direct")
+            );
+            track("session", sessionDim);
+            track("theme", scheme);
+        } catch (e) {}
+
+        document.addEventListener("visibilitychange", function () {
+            if (document.hidden) {
+                flushAnalyticsBeacon();
+            }
+        });
+        window.addEventListener("pagehide", function () {
+            flushAnalyticsBeacon();
+        });
+        window.addEventListener("appinstalled", function () {
+            track("pwa_install");
+            flushAnalyticsBeacon();
+        });
     }
 
     /* ---------- wiring ---------- */
@@ -6784,10 +7828,32 @@ import {
     document.querySelectorAll("[data-lb-mode]").forEach(function (tab) {
         tab.addEventListener("click", function () {
             var nextMode = tab.getAttribute("data-lb-mode");
-            if (nextMode !== "daily" && nextMode !== "sprint") {
+            if (nextMode !== "daily" && nextMode !== "sprint" && nextMode !== "weekly") {
                 return;
             }
             lbSelectedMode = nextMode;
+            renderLbTabs();
+            loadLeaderboardModal(false);
+        });
+    });
+    document.querySelectorAll("[data-lb-day]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var nextOffset = btn.getAttribute("data-lb-day") === "yesterday" ? -1 : 0;
+            if (lbDayOffset === nextOffset) {
+                return;
+            }
+            lbDayOffset = nextOffset;
+            renderLbTabs();
+            loadLeaderboardModal(false);
+        });
+    });
+    document.querySelectorAll("[data-lb-week]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var nextOffset = btn.getAttribute("data-lb-week") === "last" ? -7 : 0;
+            if (lbWeekOffset === nextOffset) {
+                return;
+            }
+            lbWeekOffset = nextOffset;
             renderLbTabs();
             loadLeaderboardModal(false);
         });
@@ -6803,18 +7869,18 @@ import {
         closeLeaderboardModal(false);
     });
 
-    $("tagInput").addEventListener("input", function () {
-        var el = $("tagInput");
-        el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
+    document.querySelectorAll("[data-report-reason]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            submitReport(btn.getAttribute("data-report-reason"), btn);
+        });
     });
-    $("tagInput").addEventListener("keydown", function (e) {
-        e.stopPropagation();
-        if (e.key === "Enter") {
-            e.preventDefault();
-            postCurrentScore();
-        }
-    });
+    $("lbReportCancel").addEventListener("click", closeReportPicker);
+    wireTagPicker();
     $("postScoreBtn").addEventListener("click", postCurrentScore);
+    $("postShareBtn").addEventListener("click", sharePostedRun);
+    $("postCopyBtn").addEventListener("click", function () {
+        copyPostedWordleResult($("postCopyBtn"));
+    });
 
     $("play").addEventListener("touchmove", function (e) {
         if (e.cancelable) {
@@ -6857,7 +7923,18 @@ import {
     applyScheme(scheme);
     syncToggles();
     installAudioUnlock();
+    getPlayerId();
+    initAnalytics();
+    var tsBoxEl = $("turnstileBox");
+    if (tsBoxEl) {
+        tsBoxEl.setAttribute("data-sitekey", turnstileSitekey());
+    }
     showView(directLinkView ? "menu" : "opening");
+    if (pendingReviewId) {
+        startReviewLinkLoad(pendingReviewId);
+    } else if (pendingRaceId) {
+        startRaceLinkLoad(pendingRaceId);
+    }
     paintInk(performance.now());
     registerServiceWorker();
     window.requestAnimationFrame(frame);

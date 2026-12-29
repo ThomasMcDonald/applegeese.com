@@ -4,6 +4,7 @@ pages_build_output_dir = "."
 
 [vars]
 TURNSTILE_HOSTNAMES = "applegeese.com,www.applegeese.com"
+ALLOWED_ORIGINS = "https://applegeese.com"
 
 [[d1_databases]]
 binding = "DB"

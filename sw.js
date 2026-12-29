@@ -1,12 +1,12 @@
 const CACHE_PREFIX = "applegeese-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v16";
+const CACHE_NAME = CACHE_PREFIX + "shell-v20";
 const SHELL = [
     "/",
     "/index.html",
     "/favicon.svg",
     "/manifest.webmanifest",
-    "/assets/goose/app.css?v=aa6b3fe4ac",
-    "/assets/goose/app.js?v=cc1067b452",
+    "/assets/goose/app.css?v=e93a291647",
+    "/assets/goose/app.js?v=943f1b9c63",
     "/assets/goose/sim.js"
 ];
 
@@ -91,10 +91,42 @@ self.addEventListener("fetch", (event) => {
         url.pathname.endsWith("/") ||
         url.pathname.endsWith(".html");
 
+    // Share links (/r/<id>) always serve index.html so the client can boot straight into the race.
+    // Never cache the server-rewritten social-card HTML under "/" or "/index.html".
+    if (request.mode === "navigate" && url.pathname.indexOf("/r/") === 0) {
+        event.respondWith(
+            fetch(new URL("/index.html", self.location.origin).href, { credentials: "same-origin" })
+                .then((resp) => {
+                    if (!resp || !resp.ok) {
+                        return caches.match("/index.html").then((hit) => hit || caches.match("/"));
+                    }
+                    // Fresh Response has no url: keeps browser location.pathname at /r/<id>.
+                    // Strip encoding/length headers since fetch() already decoded the body.
+                    const headers = new Headers();
+                    resp.headers.forEach((value, key) => {
+                        const k = key.toLowerCase();
+                        if (k !== "content-encoding" && k !== "content-length" && k !== "transfer-encoding") {
+                            headers.set(key, value);
+                        }
+                    });
+                    return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers });
+                })
+                .catch(() =>
+                    caches.match("/index.html").then((hit) =>
+                        hit || caches.match("/").then((rootHit) =>
+                            rootHit || new Response("Offline", { status: 503 })
+                        )
+                    )
+                )
+        );
+        return;
+    }
+
     if (isHtml) {
+        const isRootDoc = url.pathname === "/" || url.pathname === "/index.html";
         event.respondWith(
             fetch(request).then((response) => {
-                if (response && response.ok) {
+                if (isRootDoc && response && response.ok) {
                     const copy = response.clone();
                     const canonicalPath = url.pathname === "/index.html" ? "/index.html" : "/";
                     caches.open(CACHE_NAME).then((cache) =>
