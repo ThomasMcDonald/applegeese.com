@@ -12,6 +12,7 @@ import {
     encodeGhostToken,
     decodeGhostToken
 } from "./sim.js";
+import { createMusicEngine, MOODS } from "./music.js";
 
 (function () {
     "use strict";
@@ -27,9 +28,7 @@ import {
     };
 
     var GOLD_SPRINT_MS = 25000;
-    var BPM = 112;
-    var STEP_SEC = 60 / BPM / 4;
-    var KICK_INTERVAL_MS = 60000 / BPM;
+    var KICK_INTERVAL_MS = 400; // 150 BPM base sixteenth-locked quarter for visual fallback
     var SWIPE_THRESHOLD = 14;
     var TAP_MAX_DISTANCE = 14;
     var TAP_MAX_DURATION = 400;
@@ -183,7 +182,7 @@ import {
         }
     };
 
-    var MODE_ORDER = ["classic", "daily", "wrapped", "timed", "sprint"];
+    var MODE_ORDER = ["classic", "daily", "wrapped", "timed", "sprint", "chaos"];
     var MODES = {
         classic: {
             hint: "walls end the run",
@@ -217,6 +216,13 @@ import {
             unlockHint: "25 apples or neck 15 to unlock",
             highKey: "gooseGameSprintBestMs",
             todayKey: "gooseGameTodayScoreSprint"
+        },
+        chaos: {
+            hint: "every apple curses the run",
+            desc: "every apple curses the run",
+            unlockHint: "die 25 times to unlock",
+            highKey: "gooseGameHighScoreChaos",
+            todayKey: "gooseGameTodayScoreChaos"
         }
     };
 
@@ -232,14 +238,70 @@ import {
     var SPRINT_BEST_KEY = "gooseGameSprintBestMs";
     var ACHIEVEMENTS_KEY = "gooseGameAchievements";
 
-    var STYLE_ORDER = ["classic", "hollow", "stripe", "crown", "glitch", "gold"];
+    var STYLE_ORDER = ["classic", "hollow", "stripe", "crown", "glitch", "gold", "saber"];
     var STYLE_META = {
-        classic: { label: "classic", condition: "" },
-        hollow: { label: "hollow", condition: "neck 20" },
-        stripe: { label: "stripe", condition: "×4 combo" },
-        crown: { label: "crown", condition: "beat challenge/ghost" },
-        glitch: { label: "glitch", condition: "neck 40" },
-        gold: { label: "gold", condition: "sprint < 25.0s" }
+        classic: { label: "classic", kind: "style", condition: "" },
+        hollow: { label: "hollow", kind: "style", condition: "neck 20" },
+        stripe: { label: "stripe", kind: "style", condition: "×4 combo" },
+        crown: { label: "crown", kind: "style", condition: "beat challenge/ghost" },
+        glitch: { label: "glitch", kind: "style", condition: "neck 40" },
+        gold: { label: "gold", kind: "style", condition: "sprint < 25.0s" },
+        saber: { label: "saber", kind: "takeover", condition: "16 on-beat apples" }
+    };
+
+    // Takeover styles override palette, music and board scene purely by data.
+    var TAKEOVER_DEFS = {
+        saber: {
+            label: "saber",
+            scene: "saber",
+            themeColor: "#05050a",
+            colorScheme: "dark",
+            ink: {
+                plumes: [
+                    "255, 42, 85",
+                    "42, 139, 255",
+                    "180, 24, 64",
+                    "28, 90, 200",
+                    "255, 42, 85"
+                ],
+                glow: "255, 42, 85",
+                ring: "42, 139, 255",
+                base: 0.14,
+                pulse: 0.12
+            },
+            palette: {
+                "--ground": "#05050a",
+                "--bg": "#05050a",
+                "--surface": "#0b0b14",
+                "--hairline": "#1c1c2e",
+                "--line": "#1c1c2e",
+                "--text": "#f2f2f2",
+                "--ink": "#f2f2f2",
+                "--muted": "#787896",
+                "--accent": "#ff2a55",
+                "--accent-ink": "#ffffff",
+                "--accent-deep": "#2a8bff",
+                "--goose": "#ff2a55",
+                "--goose-edge": "#ff8aa0",
+                "--beak": "#f2f2f2",
+                "--eye": "#05050a",
+                "--apple": "#ff2a55",
+                "--apple-shine": "#ffd2dc",
+                "--golden": "#ffd24a",
+                "--golden-shine": "#fff3b8",
+                "--grid": "#1c1c2e",
+                "--wrap": "rgba(42, 139, 255, 0.8)",
+                "--wash": "rgba(5, 5, 10, 0.78)",
+                "--pause-wash": "rgba(5, 5, 10, 0.88)",
+                "--pw-speed": "#ff2a55",
+                "--pw-shield": "#2a8bff",
+                "--pw-rainbow": "#2a8bff",
+                "--rb-0": "#ff2a55",
+                "--rb-1": "#2a8bff",
+                "--rb-2": "#f2f2f2",
+                "--rb-3": "#ffd24a"
+            }
+        }
     };
 
     var ACHIEVEMENT_ORDER = [
@@ -247,7 +309,8 @@ import {
         "survivor",
         "flawlessChain",
         "weeklyGoose",
-        "ghostHunter"
+        "ghostHunter",
+        "onBeat"
     ];
     var ACHIEVEMENT_META = {
         century: {
@@ -274,6 +337,11 @@ import {
             name: "Ghost Hunter",
             target: 5,
             condition: "beat 5 shared ghost challenges"
+        },
+        onBeat: {
+            name: "on beat",
+            target: 16,
+            condition: "16 on-beat apples in one run"
         }
     };
 
@@ -368,7 +436,9 @@ import {
             ghostWins: cleanStatNumber(raw.ghostWins, 0),
             ghostLosses: cleanStatNumber(raw.ghostLosses, 0),
             classicRuns: cleanStatNumber(raw.classicRuns, 0),
-            dailyRuns: cleanStatNumber(raw.dailyRuns, 0)
+            dailyRuns: cleanStatNumber(raw.dailyRuns, 0),
+            deaths: cleanStatNumber(raw.deaths, 0),
+            bestOnBeatRun: cleanStatNumber(raw.bestOnBeatRun, 0)
         };
     }
 
@@ -440,6 +510,9 @@ import {
         if (lifetimeStats.classicDailyApples >= 25 || lifetimeStats.classicDailyBestNeck >= 15) {
             unlockMode("sprint", announce);
         }
+        if ((lifetimeStats.deaths || 0) >= 25) {
+            unlockMode("chaos", announce);
+        }
     }
 
     function loadUnlockedAchievements() {
@@ -478,7 +551,9 @@ import {
         unlockedAchievements[id] = true;
         saveAchievements();
         if (announce !== false) {
-            recordRunNotice("achievement", "achievement unlocked · " + ACHIEVEMENT_META[id].name);
+            var aText = "achievement unlocked · " + ACHIEVEMENT_META[id].name;
+            recordRunNotice("achievement", aText);
+            if (typeof showTransientHudNotice === "function") showTransientHudNotice(aText);
         }
         return true;
     }
@@ -495,6 +570,8 @@ import {
             current = lifetimeStats.bestDailyStreak;
         } else if (id === "ghostHunter") {
             current = lifetimeStats.ghostWins;
+        } else if (id === "onBeat") {
+            current = Math.max(lifetimeStats.bestOnBeatRun || 0, (game && game.onBeatEats) || 0);
         }
         var target = ACHIEVEMENT_META[id].target;
         var unlocked = isAchievementUnlocked(id);
@@ -529,6 +606,9 @@ import {
         }
         lifetimeStats.bestRunScore = Math.max(lifetimeStats.bestRunScore, g.score || 0);
         lifetimeStats.flawlessBest = Math.max(lifetimeStats.flawlessBest, g.flawlessChain || 0);
+        if (g.onBeatEats) {
+            lifetimeStats.bestOnBeatRun = Math.max(lifetimeStats.bestOnBeatRun || 0, g.onBeatEats);
+        }
         if (persist !== false) {
             saveLifetimeStats();
         }
@@ -707,7 +787,8 @@ import {
         wrapped: 0,
         timed: 0,
         daily: 0,
-        sprint: 0
+        sprint: 0,
+        chaos: 0
     };
 
     /* ---------- helpers ---------- */
@@ -760,6 +841,8 @@ import {
             colors.rb2,
             colors.rb3
         ];
+        colors.saberRed = "#ff2a55";
+        colors.saberBlue = "#2a8bff";
     }
 
     function withAlpha(color, alpha) {
@@ -886,15 +969,19 @@ import {
         pause: svg('<path d="M5.4 3.2v9.6"/><path d="M10.6 3.2v9.6"/>'),
         resume: svg('<path d="M5 3.2v9.6L13 8z"/>'),
         ghost: svg('<path d="M3.2 13.2V7.2a4.8 4.8 0 0 1 9.6 0v6l-1.6-1.2-1.6 1.2-1.6-1.2-1.6 1.2-1.6-1.2z"/><path d="M6.3 7.1h.01M9.7 7.1h.01"/>'),
-        palette: svg('<rect x="2.5" y="2.5" width="11" height="11"/><path d="M8 2.5v11"/><path d="M8 8h5.5"/>')
+        palette: svg('<rect x="2.5" y="2.5" width="8" height="8"/><rect x="5.5" y="5.5" width="8" height="8"/>'),
+        look: svg('<rect x="2.5" y="2.5" width="8" height="8"/><rect x="5.5" y="5.5" width="8" height="8"/>')
     };
+
+    var LOOK_LOCK_SVG = '<svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M4.5 7.5v-4h7v4"/><rect x="3" y="7.5" width="10" height="6.5"/></svg>';
 
     var MODE_ICONS = {
         classic: '<rect x="2.5" y="2.5" width="11" height="11"/><path d="M8 2.5v11M2.5 8h11"/>',
         daily: '<rect x="2.5" y="3.5" width="11" height="10"/><path d="M2.5 7h11"/><path d="M5 2v3M11 2v3"/>',
         wrapped: '<path d="M5 2.5H2.5v11H5"/><path d="M11 2.5h2.5v11H11"/><path d="M5.5 8h5"/><path d="M8.5 5.5 11 8l-2.5 2.5"/>',
         timed: '<rect x="2.5" y="4.5" width="11" height="9"/><path d="M5.5 4.5v-2h5v2"/><path d="M8 7v3l2 1"/>',
-        sprint: '<path d="M9 2 4.5 9H8l-1 5 4.5-7H8z"/>'
+        sprint: '<path d="M9 2 4.5 9H8l-1 5 4.5-7H8z"/>',
+        chaos: '<rect x="2.5" y="2.5" width="11" height="11"/><path d="M6 2.5 8.5 6 6.5 8.5 10 11.5 9.2 13.5"/>'
     };
 
     function modeIconSvg(id) {
@@ -903,195 +990,91 @@ import {
             "</svg>";
     }
 
-    /* ---------- colour schemes ---------- */
+    /* ---------- colour schemes, look menu & takeovers ---------- */
 
-    function applyScheme(id) {
-        scheme = normalizeScheme(id);
-        document.documentElement.setAttribute("data-scheme", scheme);
-        store.set("applegeeseScheme", scheme);
+    function isTakeoverActive() {
+        return Boolean(STYLE_META[selectedStyle] && STYLE_META[selectedStyle].kind === "takeover");
+    }
 
-        var metaTheme = document.querySelector('meta[name="theme-color"]');
-        if (metaTheme) {
-            metaTheme.setAttribute("content", SCHEME_GROUND[scheme]);
-        }
+    function activeTakeoverId() {
+        return isTakeoverActive() ? selectedStyle : null;
+    }
 
-        var metaColorScheme = document.querySelector('meta[name="color-scheme"]');
-        if (metaColorScheme) {
-            metaColorScheme.setAttribute(
-                "content",
-                scheme === "dawn" || scheme === "paper" ? "light" : "dark"
-            );
-        }
+    function activeTakeoverDef() {
+        var id = activeTakeoverId();
+        return id && TAKEOVER_DEFS[id] ? TAKEOVER_DEFS[id] : null;
+    }
 
-        document.querySelectorAll("[data-palette-trigger]").forEach(function (btn) {
-            btn.innerHTML = ICON.palette;
-            btn.setAttribute("aria-label", "Colour scheme: " + SCHEME_LABEL[scheme]);
-            btn.setAttribute("title", "Colour scheme: " + SCHEME_LABEL[scheme]);
+    var TAKEOVER_VAR_NAMES = Object.keys(TAKEOVER_DEFS.saber.palette);
+
+    function syncLookTrigger() {
+        document.querySelectorAll("[data-look-trigger]").forEach(function (btn) {
+            if (!btn.querySelector("svg")) {
+                btn.innerHTML = ICON.look;
+            }
+            var label = isTakeoverActive()
+                ? "Look: " + activeTakeoverId() + " is driving"
+                : "Look: theme " + SCHEME_SHORT[scheme] + ", goose " + STYLE_META[selectedStyle].label;
+            btn.setAttribute("aria-label", label);
+            btn.setAttribute("title", isTakeoverActive() ? "look · " + activeTakeoverId() + " is driving" : "look");
         });
-        syncSchemeMenuChecks();
+    }
 
-        var boardBox = $("boardBox");
-        var scoreMetric = $("scoreMetric");
-        boardBox.classList.remove("kick-a", "kick-b");
-        scoreMetric.classList.remove("kick-a", "kick-b");
+    function applyLookPalette() {
+        var root = document.documentElement;
+        var tk = activeTakeoverDef();
+        var metaTheme = document.querySelector('meta[name="theme-color"]');
+        var metaColorScheme = document.querySelector('meta[name="color-scheme"]');
+
+        if (tk) {
+            root.setAttribute("data-takeover", activeTakeoverId());
+            appEl.setAttribute("data-takeover", activeTakeoverId());
+            for (var i = 0; i < TAKEOVER_VAR_NAMES.length; i++) {
+                var key = TAKEOVER_VAR_NAMES[i];
+                if (Object.prototype.hasOwnProperty.call(tk.palette, key)) {
+                    root.style.setProperty(key, tk.palette[key]);
+                }
+            }
+            if (metaTheme) metaTheme.setAttribute("content", tk.themeColor || "#05050a");
+            if (metaColorScheme) metaColorScheme.setAttribute("content", tk.colorScheme || "dark");
+        } else {
+            root.removeAttribute("data-takeover");
+            appEl.removeAttribute("data-takeover");
+            for (var j = 0; j < TAKEOVER_VAR_NAMES.length; j++) {
+                root.style.removeProperty(TAKEOVER_VAR_NAMES[j]);
+            }
+            if (metaTheme) metaTheme.setAttribute("content", SCHEME_GROUND[scheme]);
+            if (metaColorScheme) metaColorScheme.setAttribute("content", scheme === "dawn" || scheme === "paper" ? "light" : "dark");
+        }
+
+        var boardBoxEl = $("boardBox");
+        var scoreMetricEl = $("scoreMetric");
+        if (boardBoxEl) boardBoxEl.classList.remove("kick-a", "kick-b");
+        if (scoreMetricEl) scoreMetricEl.classList.remove("kick-a", "kick-b");
 
         refreshColors();
-        applyMusicMood();
-        paintInk(performance.now());
+        if (musicEngine) {
+            musicEngine.setStyle(selectedStyle);
+            applyMusicMood();
+        }
+        syncLookTrigger();
+        syncLookMenu();
         inkDirty = true;
+        paintInk(performance.now());
+        stageNeedsClear = true;
         if (game) {
             drawBoard();
         }
     }
 
-    /* ---------- palette dropdown ---------- */
-
-    var schemeMenuOpen = false;
-    var lastPaletteTrigger = null;
-
-    function buildSchemeMenu() {
-        var menuEl = $("schemeMenu");
-        menuEl.replaceChildren();
-        SCHEME_ORDER.forEach(function (id) {
-            var btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "scheme-option dropdown-option";
-            btn.id = "schemeOpt-" + id;
-            btn.setAttribute("role", "menuitemradio");
-            btn.setAttribute("data-scheme-id", id);
-            btn.setAttribute("aria-checked", id === scheme ? "true" : "false");
-
-            var sw = document.createElement("span");
-            sw.className = "scheme-swatch sw-" + id;
-            sw.setAttribute("aria-hidden", "true");
-
-            var textWrap = document.createElement("span");
-            textWrap.className = "scheme-option-text";
-
-            var label = document.createElement("span");
-            label.className = "scheme-option-label";
-            label.textContent = SCHEME_SHORT[id];
-
-            var moodEl = document.createElement("small");
-            moodEl.className = "scheme-mood";
-            moodEl.textContent = MOODS[id].moodName;
-
-            textWrap.appendChild(label);
-            textWrap.appendChild(moodEl);
-
-            var check = document.createElement("span");
-            check.className = "scheme-check";
-            check.setAttribute("aria-hidden", "true");
-            check.textContent = id === scheme ? "✓" : "";
-
-            btn.appendChild(sw);
-            btn.appendChild(textWrap);
-            btn.appendChild(check);
-
-            btn.addEventListener("click", function () {
-                applyScheme(id);
-                closeSchemeMenu(true);
-            });
-            menuEl.appendChild(btn);
-        });
-        syncSchemeMenuChecks();
+    function applyScheme(id) {
+        scheme = normalizeScheme(id);
+        document.documentElement.setAttribute("data-scheme", scheme);
+        store.set("applegeeseScheme", scheme);
+        applyLookPalette();
     }
 
-    function syncSchemeMenuChecks() {
-        var menuEl = $("schemeMenu");
-        if (!menuEl) {
-            return;
-        }
-        menuEl.querySelectorAll(".scheme-option").forEach(function (btn) {
-            var active = btn.getAttribute("data-scheme-id") === scheme;
-            btn.setAttribute("aria-checked", active ? "true" : "false");
-            btn.classList.toggle("active", active);
-            var check = btn.querySelector(".scheme-check");
-            if (check) {
-                check.textContent = active ? "✓" : "";
-            }
-        });
-    }
-
-    function positionSchemeMenu(trigger) {
-        var menuEl = $("schemeMenu");
-        var appRect = appEl.getBoundingClientRect();
-        var rect = trigger.getBoundingClientRect();
-        var menuW = menuEl.offsetWidth || 198;
-        var menuH = menuEl.offsetHeight || 350;
-        var left = Math.round(rect.right - appRect.left - menuW);
-        left = Math.max(8, Math.min(appEl.clientWidth - menuW - 8, left));
-        var top = Math.round(rect.bottom - appRect.top + 6);
-        if (top + menuH > appEl.clientHeight - 8) {
-            top = Math.max(8, Math.round(rect.top - appRect.top - menuH - 6));
-        }
-        menuEl.style.left = left + "px";
-        menuEl.style.top = top + "px";
-    }
-
-    function openSchemeMenu(trigger) {
-        var menuEl = $("schemeMenu");
-        closeStyleMenu(false);
-        closeStatsModal(false);
-        closeLeaderboardModal(false);
-        lastPaletteTrigger = trigger;
-        syncSchemeMenuChecks();
-        schemeMenuOpen = true;
-        menuEl.hidden = false;
-        positionSchemeMenu(trigger);
-
-        document.querySelectorAll("[data-palette-trigger]").forEach(function (btn) {
-            btn.setAttribute("aria-expanded", btn === trigger ? "true" : "false");
-        });
-
-        if (screen === "play" && game && !paused && !runOver) {
-            setPaused(true);
-        }
-
-        var activeOpt = menuEl.querySelector('[data-scheme-id="' + scheme + '"]') ||
-            menuEl.querySelector(".scheme-option");
-        if (activeOpt) {
-            try {
-                activeOpt.focus({ preventScroll: true });
-            } catch (error) {
-                activeOpt.focus();
-            }
-        }
-    }
-
-    function closeSchemeMenu(restoreFocus) {
-        var menuEl = $("schemeMenu");
-        var wasOpen = schemeMenuOpen;
-        schemeMenuOpen = false;
-        if (menuEl) {
-            menuEl.hidden = true;
-        }
-        document.querySelectorAll("[data-palette-trigger]").forEach(function (btn) {
-            btn.setAttribute("aria-expanded", "false");
-        });
-        if (
-            restoreFocus &&
-            wasOpen &&
-            lastPaletteTrigger &&
-            lastPaletteTrigger.getClientRects().length > 0
-        ) {
-            try {
-                lastPaletteTrigger.focus({ preventScroll: true });
-            } catch (error) {
-                lastPaletteTrigger.focus();
-            }
-        }
-    }
-
-    function toggleSchemeMenu(trigger) {
-        if (schemeMenuOpen && lastPaletteTrigger === trigger) {
-            closeSchemeMenu(true);
-        } else {
-            openSchemeMenu(trigger);
-        }
-    }
-
-    /* ---------- goose styles & style dropdown ---------- */
+    /* ---------- goose style unlock model ---------- */
 
     function loadUnlockedStyles() {
         var list = ["classic"];
@@ -1118,8 +1101,6 @@ import {
             ? saved
             : "classic";
     })();
-    var styleMenuOpen = false;
-    var lastStyleTrigger = null;
 
     function isStyleUnlocked(id) {
         return unlockedStyles.indexOf(id) >= 0;
@@ -1140,132 +1121,228 @@ import {
         if (game && Array.isArray(game.newUnlocks) && game.newUnlocks.indexOf(id) < 0) {
             game.newUnlocks.push(id);
         }
-        recordRunNotice("style", "style unlocked · " + STYLE_META[id].label);
-        syncStyleMenu();
+        var sText = "style unlocked · " + STYLE_META[id].label;
+        recordRunNotice("style", sText);
+        showTransientHudNotice(sText);
+        syncLookMenu();
         return true;
     }
 
-    function buildStyleMenu() {
-        var menuEl = $("styleMenu");
-        if (!menuEl) {
-            return;
+    /* ---------- merged look dropdown (theme + goose style rows) ---------- */
+
+    var lookMenuOpen = false;
+    var lastLookTrigger = null;
+    var lookRoving = { theme: 0, goose: 0 };
+
+    function showLookCondition(text) {
+        var el = $("lookCondition");
+        if (el) setText(el, text || "");
+    }
+
+    function showStyleCondition(id) {
+        var meta = STYLE_META[id];
+        if (!meta) return;
+        if (!isStyleUnlocked(id)) {
+            showLookCondition(meta.label + " · " + meta.condition);
+        } else if (meta.kind === "takeover") {
+            showLookCondition(meta.label + " · takeover · " + meta.condition);
+        } else {
+            showLookCondition(meta.label + " style");
         }
-        menuEl.replaceChildren();
-        STYLE_ORDER.forEach(function (id) {
+    }
+
+    function buildLookMenu() {
+        var themeRow = $("lookThemeRow");
+        var gooseRow = $("lookGooseRow");
+        if (!themeRow || !gooseRow) return;
+        themeRow.replaceChildren();
+        gooseRow.replaceChildren();
+
+        SCHEME_ORDER.forEach(function (id, idx) {
             var btn = document.createElement("button");
             btn.type = "button";
-            btn.className = "style-option dropdown-option";
-            btn.id = "styleOpt-" + id;
-            btn.setAttribute("role", "menuitemradio");
+            btn.className = "look-swatch theme-swatch sw-" + id;
+            btn.id = "lookTheme-" + id;
+            btn.setAttribute("data-look-theme", id);
+            btn.setAttribute("aria-pressed", id === scheme ? "true" : "false");
+            btn.setAttribute("aria-label", "theme: " + SCHEME_LABEL[id]);
+            btn.title = SCHEME_LABEL[id];
+            btn.tabIndex = idx === SCHEME_ORDER.indexOf(scheme) ? 0 : -1;
+
+            btn.addEventListener("click", function () {
+                if (isTakeoverActive()) return;
+                lookRoving.theme = SCHEME_ORDER.indexOf(id);
+                applyScheme(id);
+                syncLookMenuTabStops();
+            });
+            btn.addEventListener("mouseenter", function () {
+                showLookCondition(SCHEME_SHORT[id] + " · " + MOODS[id].moodName);
+            });
+            btn.addEventListener("focus", function () {
+                lookRoving.theme = idx;
+                syncLookMenuTabStops();
+                showLookCondition(SCHEME_SHORT[id] + " · " + MOODS[id].moodName);
+            });
+            themeRow.appendChild(btn);
+        });
+
+        STYLE_ORDER.forEach(function (id) {
+            var meta = STYLE_META[id];
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "look-swatch goose-swatch";
+            btn.id = "lookStyle-" + id;
+            btn.setAttribute("data-look-style", id);
             btn.setAttribute("data-style-id", id);
+            btn.setAttribute("data-kind", meta.kind || "style");
+            btn.setAttribute("data-condition", meta.condition || "");
+            btn.setAttribute("aria-pressed", selectedStyle === id ? "true" : "false");
 
             var mini = document.createElement("span");
             mini.className = "style-mini style-preview-" + id;
             mini.setAttribute("aria-hidden", "true");
 
-            var label = document.createElement("span");
-            label.className = "style-option-label";
-            label.textContent = STYLE_META[id].label;
-
-            var cond = document.createElement("span");
-            cond.className = "style-condition";
-
-            var check = document.createElement("span");
-            check.className = "style-check";
-            check.setAttribute("aria-hidden", "true");
+            var lock = document.createElement("span");
+            lock.className = "look-lock";
+            lock.setAttribute("aria-hidden", "true");
+            lock.innerHTML = LOOK_LOCK_SVG;
+            lock.hidden = isStyleUnlocked(id);
 
             btn.appendChild(mini);
-            btn.appendChild(label);
-            btn.appendChild(cond);
-            btn.appendChild(check);
+            btn.appendChild(lock);
 
             btn.addEventListener("click", function () {
                 if (!isStyleUnlocked(id)) {
+                    showStyleCondition(id);
                     return;
                 }
-                selectedStyle = id;
-                saveStyles();
-                syncStyleMenu();
-                closeStyleMenu(true);
-                if (game) {
-                    drawBoard();
-                }
+                lookRoving.goose = STYLE_ORDER.indexOf(id);
+                selectGooseStyle(id);
             });
-            menuEl.appendChild(btn);
+            btn.addEventListener("mouseenter", function () {
+                showStyleCondition(id);
+            });
+            btn.addEventListener("focus", function () {
+                lookRoving.goose = STYLE_ORDER.indexOf(id);
+                syncLookMenuTabStops();
+                showStyleCondition(id);
+            });
+            btn.addEventListener("pointerdown", function () {
+                showStyleCondition(id);
+            });
+            btn.addEventListener("touchstart", function () {
+                showStyleCondition(id);
+            }, { passive: true });
+
+            gooseRow.appendChild(btn);
         });
-        syncStyleMenu();
+
+        $("lookMenu").addEventListener("keydown", handleLookMenuKeydown);
+        syncLookMenu();
     }
 
-    function syncStyleMenu() {
-        var menuEl = $("styleMenu");
-        if (menuEl) {
-            menuEl.querySelectorAll(".style-option").forEach(function (btn) {
-                var id = btn.getAttribute("data-style-id");
-                var unlocked = isStyleUnlocked(id);
-                var selected = selectedStyle === id;
-                btn.setAttribute("aria-checked", selected ? "true" : "false");
-                btn.setAttribute("aria-disabled", unlocked ? "false" : "true");
-                btn.classList.toggle("locked", !unlocked);
-                btn.classList.toggle("active", selected);
-                var cond = btn.querySelector(".style-condition");
-                var check = btn.querySelector(".style-check");
-                if (cond) {
-                    cond.textContent = unlocked ? "" : STYLE_META[id].condition;
-                }
-                if (check) {
-                    check.textContent = selected ? "✓" : "";
-                }
-            });
+    function selectGooseStyle(id) {
+        if (STYLE_ORDER.indexOf(id) < 0 || !isStyleUnlocked(id)) return;
+        selectedStyle = id;
+        saveStyles();
+        applyLookPalette();
+        if (musicEngine) {
+            musicEngine.setStyle(id);
+            applyMusicMood();
         }
+        syncMusic();
+        syncLookMenu();
+        syncToggles();
+        if (game) drawBoard();
+    }
 
-        document.querySelectorAll("[data-style-trigger]").forEach(function (btn) {
-            btn.setAttribute("aria-label", "Goose style: " + STYLE_META[selectedStyle].label);
-            btn.setAttribute("title", "Goose style: " + STYLE_META[selectedStyle].label);
-            var dots = btn.querySelectorAll(".style-dots i");
-            STYLE_ORDER.forEach(function (id, idx) {
-                if (!dots[idx]) {
-                    return;
-                }
-                var cls = "";
-                if (isStyleUnlocked(id)) {
-                    cls += " unlocked";
-                }
-                if (selectedStyle === id) {
-                    cls += " selected";
-                }
-                dots[idx].className = cls.trim();
-            });
+    function syncLookMenuTabStops() {
+        var themeBtns = $("lookThemeRow").querySelectorAll(".look-swatch");
+        var gooseBtns = $("lookGooseRow").querySelectorAll(".look-swatch");
+        themeBtns.forEach(function (btn, i) {
+            btn.tabIndex = (!isTakeoverActive() && i === lookRoving.theme) ? 0 : -1;
+        });
+        gooseBtns.forEach(function (btn, i) {
+            btn.tabIndex = i === lookRoving.goose ? 0 : -1;
         });
     }
 
-    function positionStyleMenu(trigger) {
-        var menuEl = $("styleMenu");
+    function syncLookMenu() {
+        var menuEl = $("lookMenu");
+        if (!menuEl || !$("lookThemeRow")) return;
+        var driving = isTakeoverActive();
+        var themeRow = $("lookThemeRow");
+
+        themeRow.classList.toggle("takeover-disabled", driving);
+        setText($("lookThemeCurrent"), SCHEME_SHORT[scheme]);
+        setText($("lookGooseCurrent"), STYLE_META[selectedStyle].label);
+        var drivingEl = $("lookDriving");
+        drivingEl.hidden = !driving;
+        setText(drivingEl, driving ? activeTakeoverId() + " is driving" : "");
+
+        themeRow.querySelectorAll(".look-swatch").forEach(function (btn) {
+            var id = btn.getAttribute("data-look-theme");
+            btn.disabled = driving;
+            btn.setAttribute("aria-disabled", driving ? "true" : "false");
+            btn.setAttribute("aria-pressed", id === scheme ? "true" : "false");
+            btn.classList.toggle("active", id === scheme);
+        });
+
+        $("lookGooseRow").querySelectorAll(".look-swatch").forEach(function (btn) {
+            var id = btn.getAttribute("data-look-style");
+            var unlocked = isStyleUnlocked(id);
+            var selected = selectedStyle === id;
+            btn.setAttribute("aria-pressed", selected ? "true" : "false");
+            btn.setAttribute("aria-disabled", unlocked ? "false" : "true");
+            btn.classList.toggle("locked", !unlocked);
+            btn.classList.toggle("active", selected);
+            btn.classList.toggle("takeover-badge", STYLE_META[id].kind === "takeover");
+            btn.title = unlocked ? STYLE_META[id].label : STYLE_META[id].label + " · " + STYLE_META[id].condition;
+            btn.setAttribute(
+                "aria-label",
+                "goose style: " + STYLE_META[id].label + (unlocked ? "" : ", locked: " + STYLE_META[id].condition) +
+                    (STYLE_META[id].kind === "takeover" ? ", takeover" : "")
+            );
+            var lock = btn.querySelector(".look-lock");
+            if (lock) lock.hidden = unlocked;
+        });
+
+        syncLookMenuTabStops();
+        syncLookTrigger();
+    }
+
+    function positionLookMenu(trigger) {
+        var menuEl = $("lookMenu");
         var appRect = appEl.getBoundingClientRect();
         var rect = trigger.getBoundingClientRect();
-        var menuW = menuEl.offsetWidth || 250;
-        var menuH = menuEl.offsetHeight || 240;
+        var menuW = menuEl.offsetWidth || 332;
+        var menuH = menuEl.offsetHeight || 220;
         var left = Math.round(rect.right - appRect.left - menuW);
         left = Math.max(8, Math.min(appEl.clientWidth - menuW - 8, left));
         var top = Math.round(rect.bottom - appRect.top + 6);
         if (top + menuH > appEl.clientHeight - 8) {
             top = Math.max(8, Math.round(rect.top - appRect.top - menuH - 6));
         }
+        if (top + menuH > appEl.clientHeight - 8) {
+            top = Math.max(8, appEl.clientHeight - menuH - 8);
+        }
         menuEl.style.left = left + "px";
         menuEl.style.top = top + "px";
     }
 
-    function openStyleMenu(trigger) {
-        var menuEl = $("styleMenu");
-        closeSchemeMenu(false);
+    function openLookMenu(trigger) {
+        var menuEl = $("lookMenu");
         closeStatsModal(false);
         closeLeaderboardModal(false);
-        lastStyleTrigger = trigger;
-        syncStyleMenu();
-        styleMenuOpen = true;
+        lastLookTrigger = trigger;
+        lookRoving.theme = Math.max(0, SCHEME_ORDER.indexOf(scheme));
+        lookRoving.goose = Math.max(0, STYLE_ORDER.indexOf(selectedStyle));
+        syncLookMenu();
+        lookMenuOpen = true;
         menuEl.hidden = false;
-        positionStyleMenu(trigger);
+        positionLookMenu(trigger);
 
-        document.querySelectorAll("[data-style-trigger]").forEach(function (btn) {
+        document.querySelectorAll("[data-look-trigger]").forEach(function (btn) {
             btn.setAttribute("aria-expanded", btn === trigger ? "true" : "false");
         });
 
@@ -1273,51 +1350,124 @@ import {
             setPaused(true);
         }
 
-        var activeOpt = menuEl.querySelector('[data-style-id="' + selectedStyle + '"]') ||
-            menuEl.querySelector(".style-option");
-        if (activeOpt) {
-            try {
-                activeOpt.focus({ preventScroll: true });
-            } catch (error) {
-                activeOpt.focus();
-            }
+        var firstLocked = null;
+        for (var i = 0; i < STYLE_ORDER.length; i++) {
+            if (!isStyleUnlocked(STYLE_ORDER[i])) { firstLocked = STYLE_ORDER[i]; break; }
         }
+        var target = $("lookGooseRow").querySelectorAll(".look-swatch")[lookRoving.goose];
+        if (target) {
+            try { target.focus({ preventScroll: true }); } catch (error) { target.focus(); }
+        }
+        showLookCondition(firstLocked ? STYLE_META[firstLocked].label + " · " + STYLE_META[firstLocked].condition : STYLE_META[selectedStyle].label + " selected");
     }
 
-    function closeStyleMenu(restoreFocus) {
-        var menuEl = $("styleMenu");
-        var wasOpen = styleMenuOpen;
-        styleMenuOpen = false;
-        if (menuEl) {
-            menuEl.hidden = true;
-        }
-        document.querySelectorAll("[data-style-trigger]").forEach(function (btn) {
+    function closeLookMenu(restoreFocus) {
+        var menuEl = $("lookMenu");
+        var wasOpen = lookMenuOpen;
+        lookMenuOpen = false;
+        if (menuEl) menuEl.hidden = true;
+        document.querySelectorAll("[data-look-trigger]").forEach(function (btn) {
             btn.setAttribute("aria-expanded", "false");
         });
-        if (
-            restoreFocus &&
-            wasOpen &&
-            lastStyleTrigger &&
-            lastStyleTrigger.getClientRects().length > 0
-        ) {
-            try {
-                lastStyleTrigger.focus({ preventScroll: true });
-            } catch (error) {
-                lastStyleTrigger.focus();
-            }
+        if (restoreFocus && wasOpen && lastLookTrigger && lastLookTrigger.getClientRects().length > 0) {
+            try { lastLookTrigger.focus({ preventScroll: true }); } catch (error) { lastLookTrigger.focus(); }
         }
     }
 
-    function toggleStyleMenu(trigger) {
-        if (styleMenuOpen && lastStyleTrigger === trigger) {
-            closeStyleMenu(true);
+    function toggleLookMenu(trigger) {
+        if (lookMenuOpen && lastLookTrigger === trigger) {
+            closeLookMenu(true);
         } else {
-            openStyleMenu(trigger);
+            openLookMenu(trigger);
+        }
+    }
+
+    function moveLookRoving(rowName, nextIdx) {
+        var rowEl = rowName === "theme" ? $("lookThemeRow") : $("lookGooseRow");
+        if (rowName === "theme" && isTakeoverActive()) return;
+        var btns = rowEl.querySelectorAll(".look-swatch");
+        if (!btns.length) return;
+        var n = btns.length;
+        var idx = ((nextIdx % n) + n) % n;
+        lookRoving[rowName] = idx;
+        syncLookMenuTabStops();
+        var target = btns[idx];
+        try { target.focus({ preventScroll: true }); } catch (error) { target.focus(); }
+    }
+
+    function handleLookMenuKeydown(e) {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        var key = e.key;
+        var active = document.activeElement;
+        var inTheme = $("lookThemeRow").contains(active);
+        var inGoose = $("lookGooseRow").contains(active);
+        var rowName = inTheme ? "theme" : (inGoose ? "goose" : "goose");
+        var cur = lookRoving[rowName];
+
+        if (key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            closeLookMenu(true);
+            return;
+        }
+        if (key === " " || e.code === "Space") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat && active && active.classList && active.classList.contains("look-swatch")) {
+                active.click();
+            }
+            return;
+        }
+        if (key === "Enter") {
+            e.stopPropagation();
+            return;
+        }
+        if (key === "Tab") {
+            e.stopPropagation();
+            return;
+        }
+        if (key === "ArrowLeft") {
+            e.preventDefault();
+            e.stopPropagation();
+            moveLookRoving(rowName, cur - 1);
+        } else if (key === "ArrowRight") {
+            e.preventDefault();
+            e.stopPropagation();
+            moveLookRoving(rowName, cur + 1);
+        } else if (key === "ArrowDown") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (rowName === "theme") {
+                moveLookRoving("goose", lookRoving.goose);
+            } else if (!isTakeoverActive()) {
+                moveLookRoving("theme", lookRoving.theme);
+            } else {
+                moveLookRoving("goose", cur + 1);
+            }
+        } else if (key === "ArrowUp") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (rowName === "goose" && !isTakeoverActive()) {
+                moveLookRoving("theme", lookRoving.theme);
+            } else {
+                moveLookRoving(rowName, cur - 1);
+            }
+        } else if (key === "Home") {
+            e.preventDefault();
+            e.stopPropagation();
+            moveLookRoving(rowName, 0);
+        } else if (key === "End") {
+            e.preventDefault();
+            e.stopPropagation();
+            var len = (rowName === "theme" ? SCHEME_ORDER.length : STYLE_ORDER.length) - 1;
+            moveLookRoving(rowName, len);
+        } else {
+            e.stopPropagation();
         }
     }
 
     function anyDropdownOpen() {
-        return schemeMenuOpen || styleMenuOpen;
+        return lookMenuOpen;
     }
 
     function anyOverlayOpen() {
@@ -1325,38 +1475,12 @@ import {
     }
 
     function activeDropdownEl() {
-        if (schemeMenuOpen) {
-            return $("schemeMenu");
-        }
-        if (styleMenuOpen) {
-            return $("styleMenu");
-        }
-        return null;
+        return lookMenuOpen ? $("lookMenu") : null;
     }
 
     function focusDropdownOption(offset, menuEl) {
-        if (!menuEl) {
-            return;
-        }
-        var options = Array.prototype.slice.call(menuEl.querySelectorAll(".dropdown-option"));
-        if (!options.length) {
-            return;
-        }
-        var idx = options.indexOf(document.activeElement);
-        if (offset === "first") {
-            idx = 0;
-        } else if (offset === "last") {
-            idx = options.length - 1;
-        } else if (idx < 0) {
-            idx = 0;
-        } else {
-            idx = (idx + offset + options.length) % options.length;
-        }
-        try {
-            options[idx].focus({ preventScroll: true });
-        } catch (error) {
-            options[idx].focus();
-        }
+        if (!menuEl) return;
+        moveLookRoving("goose", lookRoving.goose + (typeof offset === "number" ? offset : 1));
     }
 
     /* ---------- drifting ink canvas ---------- */
@@ -1394,6 +1518,7 @@ import {
         }
         inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         inkDirty = true;
+        fitStageCanvas();
     }
 
     function drawBlob(cx, cy, rx, ry, rgb, alpha) {
@@ -1422,7 +1547,8 @@ import {
             return false;
         }
         var unit = Math.min(w, h);
-        var pal = INK_PALETTES[scheme];
+        var tkInk = activeTakeoverDef();
+        var pal = (tkInk && tkInk.ink) ? tkInk.ink : INK_PALETTES[scheme];
         var t = reduceMotion ? 0 : (now - inkEpoch) / 1000;
 
         inkCtx.fillStyle = colors.ground || SCHEME_GROUND[scheme];
@@ -1528,209 +1654,14 @@ import {
         );
     }
 
-    /* ---------- Web Audio synth & 112 BPM sequencer ---------- */
+    /* ---------- Web Audio buses & reactive music engine ---------- */
 
     var audioCtx = null;
     var sfxBus = null;
     var musicBus = null;
     var limiterNode = null;
     var masterGainNode = null;
-    var hatFilterNode = null;
-    var bassFilterBus = null;
-    var leadFilterBus = null;
-    var musicBusOpen = false;
-    var noiseBuffer = null;
-
-    var beat = {
-        timer: 0,
-        step: 0,
-        nextNote: 0,
-        kickTimes: []
-    };
-
-    var MOODS = {
-        blood: {
-            moodName: "a harmonic minor",
-            root: 45,
-            leadRoot: 69,
-            scale: [0, 2, 3, 5, 7, 8, 11],
-            bassType: "triangle",
-            leadType: "square",
-            bassCutoff: 680,
-            bassQ: 0.9,
-            leadCutoff: 1700,
-            leadQ: 1.1,
-            bassGain: 0.2,
-            leadGain: 0.064,
-            bassAttack: 0.008,
-            leadAttack: 0.006,
-            bassDur: 1.6,
-            leadDur: 1.2,
-            hatCutoff: 7600,
-            bassBarDegrees: [0, 5, 6, 4],
-            bassSteps: { 0: 0, 3: 0, 6: 4, 8: 0, 11: 2, 14: 0 },
-            motif: [0, null, 2, null, 4, null, 6, 4, 0, null, 3, null, 6, null, 4, null]
-        },
-        rosepine: {
-            moodName: "d minor pentatonic",
-            root: 38,
-            leadRoot: 62,
-            scale: [0, 3, 5, 7, 10],
-            bassType: "triangle",
-            leadType: "triangle",
-            bassCutoff: 480,
-            bassQ: 0.7,
-            leadCutoff: 980,
-            leadQ: 0.7,
-            bassGain: 0.17,
-            leadGain: 0.05,
-            bassAttack: 0.022,
-            leadAttack: 0.024,
-            bassDur: 1.9,
-            leadDur: 2.1,
-            hatCutoff: 5400,
-            bassBarDegrees: [0, 4, 2, 3],
-            bassSteps: { 0: 0, 6: 0, 8: 3, 10: 2, 14: 1 },
-            motif: [0, null, 1, null, 2, null, 1, null, 3, null, 2, 1, 0, null, null, null]
-        },
-        dawn: {
-            moodName: "lydian major-7",
-            root: 48,
-            leadRoot: 72,
-            scale: [0, 2, 4, 6, 7, 11],
-            bassType: "sine",
-            leadType: "sine",
-            bassCutoff: 1100,
-            bassQ: 0.5,
-            leadCutoff: 3600,
-            leadQ: 0.5,
-            bassGain: 0.18,
-            leadGain: 0.048,
-            bassAttack: 0.03,
-            leadAttack: 0.008,
-            bassDur: 2.6,
-            leadDur: 2.8,
-            hatCutoff: 8200,
-            bell: true,
-            bassBarDegrees: [0, 4, 1, 5],
-            bassSteps: { 0: 0, 8: 0, 11: 4, 14: 0 },
-            motif: [0, null, 3, null, 4, null, 5, null, 3, null, 2, null, 1, null, 4, null]
-        },
-        paper: {
-            moodName: "c minor chiptune",
-            root: 36,
-            leadRoot: 60,
-            scale: [0, 2, 3, 5, 7, 8, 10],
-            bassType: "square",
-            leadType: "square",
-            bassCutoff: 1900,
-            bassQ: 0.8,
-            leadCutoff: 4600,
-            leadQ: 0.7,
-            bassGain: 0.1,
-            leadGain: 0.048,
-            bassAttack: 0.002,
-            leadAttack: 0.002,
-            bassDur: 0.75,
-            leadDur: 0.8,
-            hatCutoff: 8800,
-            arp: true,
-            arpOffsets: [0, 2, 4, 7, 0, 2, 4, 2, 0, 2, 4, 7, 4, 2, 1, 2],
-            bassBarDegrees: [0, 5, 3, 4],
-            bassSteps: { 0: 0, 3: 0, 6: 2, 8: 0, 11: 4, 14: 2 },
-            motif: [0, null, 4, null, 7, null, 4, null, 5, null, 2, null, 4, null, 2, null]
-        },
-        catppuccin: {
-            moodName: "dreamy minor 9",
-            root: 38,
-            leadRoot: 62,
-            scale: [0, 3, 7, 10, 14],
-            bassType: "triangle",
-            leadType: "sawtooth",
-            bassCutoff: 420,
-            bassQ: 0.9,
-            leadCutoff: 880,
-            leadQ: 1.2,
-            bassGain: 0.18,
-            leadGain: 0.04,
-            bassAttack: 0.025,
-            leadAttack: 0.038,
-            bassDur: 2.2,
-            leadDur: 2.9,
-            hatCutoff: 4800,
-            bassBarDegrees: [0, 3, 1, 2],
-            bassSteps: { 0: 0, 8: 0, 11: 2, 14: 1 },
-            motif: [0, null, 2, null, 4, null, 3, null, 1, null, 3, null, 2, null, 1, null]
-        },
-        gruvbox: {
-            moodName: "e dorian",
-            root: 40,
-            leadRoot: 64,
-            scale: [0, 2, 3, 5, 7, 9, 10],
-            bassType: "sawtooth",
-            leadType: "square",
-            bassCutoff: 480,
-            bassQ: 1.3,
-            leadCutoff: 1120,
-            leadQ: 1.4,
-            bassGain: 0.15,
-            leadGain: 0.05,
-            bassAttack: 0.01,
-            leadAttack: 0.01,
-            bassDur: 1.25,
-            leadDur: 1.35,
-            hatCutoff: 6800,
-            bassBarDegrees: [0, 3, 4, 2],
-            bassSteps: { 0: 0, 3: 0, 6: 2, 10: 4, 11: 0, 14: 3 },
-            motif: [0, null, 2, 3, null, 4, null, 2, 0, null, 5, null, 4, 3, 2, null]
-        },
-        tokyonight: {
-            moodName: "f# minor synthwave",
-            root: 42,
-            leadRoot: 66,
-            scale: [0, 2, 3, 5, 7, 8, 10],
-            bassType: "sawtooth",
-            leadType: "sawtooth",
-            bassCutoff: 760,
-            bassQ: 1.5,
-            leadCutoff: 2900,
-            leadQ: 1.6,
-            bassGain: 0.13,
-            leadGain: 0.056,
-            bassAttack: 0.004,
-            leadAttack: 0.008,
-            bassDur: 0.85,
-            leadDur: 1.5,
-            hatCutoff: 8200,
-            octaveBass: true,
-            bassBarDegrees: [0, 5, 4, 6],
-            bassSteps: { 0: 0, 6: 0, 8: 0, 14: 0 },
-            motif: [0, 4, 2, 4, 0, 4, 5, 4, 2, null, 4, null, 6, 5, 4, 2]
-        }
-    };
-
-    function degreeNote(tonic, scale, degree) {
-        var len = scale.length;
-        var oct = Math.floor(degree / len);
-        var idx = ((degree % len) + len) % len;
-        return tonic + 12 * oct + scale[idx];
-    }
-
-    Object.keys(MOODS).forEach(function (id) {
-        var m = MOODS[id];
-        m.lead = [];
-        for (var bar = 0; bar < 4; bar++) {
-            var shift = bar === 1 ? 0 : (bar === 2 ? 2 : (bar === 3 ? -1 : 0));
-            for (var i = 0; i < 16; i++) {
-                var deg = m.motif[i];
-                m.lead.push(deg === null ? 0 : degreeNote(m.leadRoot, m.scale, deg + (i % 3 === 0 ? 0 : shift)));
-            }
-        }
-    });
-
-    function midiHz(note) {
-        return 440 * Math.pow(2, (note - 69) / 12);
-    }
+    var beat = { kickTimes: [] };
 
     function getAudio() {
         try {
@@ -1740,12 +1671,12 @@ import {
                     return null;
                 }
                 try {
+                    // iOS anti-crackle: playback latency hint + shared limiter + smooth gain ramps.
                     audioCtx = new Ctx({ latencyHint: "playback" });
                 } catch (optError) {
                     audioCtx = new Ctx();
                 }
 
-                // Shared master limiter so overlapping kick, bass, hats and SFX never clip.
                 limiterNode = audioCtx.createDynamicsCompressor();
                 limiterNode.threshold.value = -12;
                 limiterNode.knee.value = 18;
@@ -1767,38 +1698,11 @@ import {
                 limiterNode.connect(masterGainNode);
                 masterGainNode.connect(audioCtx.destination);
 
-                // Shared filter nodes reused across notes (zero per-16th filter allocation/disconnect).
-                hatFilterNode = audioCtx.createBiquadFilter();
-                hatFilterNode.type = "highpass";
-                hatFilterNode.frequency.value = 7600;
-                hatFilterNode.connect(musicBus);
-
-                bassFilterBus = audioCtx.createBiquadFilter();
-                bassFilterBus.type = "lowpass";
-                bassFilterBus.frequency.value = 680;
-                bassFilterBus.connect(musicBus);
-
-                leadFilterBus = audioCtx.createBiquadFilter();
-                leadFilterBus.type = "lowpass";
-                leadFilterBus.frequency.value = 1700;
-                leadFilterBus.connect(musicBus);
-                applyMusicMood();
-
                 audioCtx.addEventListener("statechange", function () {
                     if (audioCtx && audioCtx.state === "running" && musicShouldSound()) {
                         syncMusic();
                     }
                 });
-
-                noiseBuffer = audioCtx.createBuffer(
-                    1,
-                    Math.floor(audioCtx.sampleRate * 0.3),
-                    audioCtx.sampleRate
-                );
-                var data = noiseBuffer.getChannelData(0);
-                for (var i = 0; i < data.length; i++) {
-                    data[i] = Math.random() * 2 - 1;
-                }
             }
             if (audioCtx.state === "suspended" && !document.hidden) {
                 audioCtx.resume().catch(function () {});
@@ -1806,6 +1710,162 @@ import {
             return audioCtx;
         } catch (error) {
             return null;
+        }
+    }
+
+    function musicShouldSound() {
+        if (!musicOn || document.hidden) {
+            return false;
+        }
+        if (screen === "opening" && !leavingOpening) {
+            return false;
+        }
+        if (game && game.mode === "chaos" && (runOver || game.over)) {
+            return false;
+        }
+        return !(screen === "play" && (paused || runOver));
+    }
+
+    function applyMusicMood() {
+        if (musicEngine) {
+            musicEngine.setTheme(scheme);
+        }
+    }
+
+    var musicEngine = createMusicEngine({
+        getAudio: getAudio,
+        getBuses: function () {
+            return { musicBus: musicBus, sfxBus: sfxBus };
+        },
+        getState: function () {
+            return {
+                screen: screen,
+                paused: paused,
+                runOver: runOver,
+                intervalMs: game ? game.stepIntervalMs : 100,
+                ticks: game ? game.completedTicks : 0,
+                neck: game && game.goose ? game.goose.length : 1,
+                combo: game ? game.combo : 1,
+                comboTimerMs: game ? game.comboTimerMs : 0,
+                timeLeftMs: game ? game.timeLeftMs : 60000,
+                mode: game ? game.mode : mode,
+                theme: scheme,
+                style: selectedStyle,
+                musicOn: musicOn,
+                sfxOn: sfxOn,
+                cursesActive: game && game.mode === "chaos" ? (game.cursesActive || 0) : 0
+            };
+        },
+        shouldSound: function () {
+            return musicShouldSound();
+        },
+        kickTimes: beat.kickTimes
+    });
+
+    // Read-only handle for diagnostics / automated verification of music engine state.
+    window.__gooseMusic = musicEngine;
+    window.__gooseGameState = function () { return game; };
+    window.__gooseVisualState = function () {
+        var g = game;
+        return {
+            style: selectedStyle,
+            scheme: scheme,
+            takeover: activeTakeoverId(),
+            mirror: Boolean(g && g.chaosMirror),
+            rotationAngle: chaosDrawAngle,
+            rotationSpeedRadPerSec: (Math.PI * 2) / 12,
+            rawBreatheZoom: chaosTf.rawZoom,
+            mirrorX: chaosTf.mirrorX,
+            scale: chaosTf.scale,
+            strobeActive: saberVis.goldenStrobeEndStep > saberVis.stepFloat && !reduceMotion,
+            shakeMs: reduceMotion ? 0 : saberVis.shakeMs,
+            laneFlashesTotal: saberVis.laneFlashesTotal,
+            halvesSpawnedTotal: saberVis.halvesSpawnedTotal,
+            slashesSpawnedTotal: saberVis.slashesSpawnedTotal,
+            sparksSpawnedTotal: saberVis.sparksSpawnedTotal,
+            shakesTotal: saberVis.shakesTotal,
+            slicesTotal: saberVis.slicesTotal,
+            cursesActive: g ? (g.cursesActive || 0) : 0,
+            onBeatEats: g ? (g.onBeatEats || 0) : 0,
+            perfTier: perfDropTier,
+            slowFrames: slowFrameCount,
+            lastRawDt: rawDtProbe,
+            lastFrameCostMs: lastFrameCostMs,
+            fxActive: fxActive,
+            halvesActive: halvesActive,
+            slashActive: slashActive,
+            laneActive: laneActive,
+            turnActive: turnActive,
+            chaosPhase: chaosDeath.active ? chaosDeath.phase : "",
+            saberDeathActive: saberDeath.active,
+            stageHasContent: stageHadContent
+        };
+    };
+    window.__gooseMapScreenDir = function (d) { return mapScreenDirToWorld(d); };
+    window.__gooseAudio = function () {
+        return { ctx: audioCtx, musicBus: musicBus, sfxBus: sfxBus, limiter: limiterNode, master: masterGainNode };
+    };
+
+    function syncMusic() {
+        musicEngine.sync();
+    }
+
+    function stopSequencer(fadeSec) {
+        musicEngine.stopSequencer(fadeSec);
+    }
+
+    function musicIsAudible() {
+        return musicEngine.isAudible();
+    }
+
+    function synthTone(dest, when, opts) {
+        if (!audioCtx || !dest) {
+            return;
+        }
+        try {
+            var t0 = Math.max(audioCtx.currentTime + 0.015, when);
+            var dur = opts.dur || 0.15;
+            var attack = Math.max(0.006, opts.attack || 0.006);
+            var osc = audioCtx.createOscillator();
+            var gain = audioCtx.createGain();
+            var filter = null;
+
+            osc.type = opts.type || "sine";
+            osc.frequency.setValueAtTime(opts.freq, t0);
+            if (opts.to) {
+                osc.frequency.exponentialRampToValueAtTime(opts.to, t0 + dur);
+            }
+
+            gain.gain.setValueAtTime(0.0001, t0);
+            gain.gain.linearRampToValueAtTime(opts.gain || 0.05, t0 + attack);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+            gain.gain.linearRampToValueAtTime(0, t0 + dur + 0.015);
+
+            if (opts.filter && dest === sfxBus) {
+                filter = audioCtx.createBiquadFilter();
+                filter.type = "lowpass";
+                filter.frequency.setValueAtTime(opts.filter, t0);
+                if (opts.filterTo) {
+                    filter.frequency.exponentialRampToValueAtTime(opts.filterTo, t0 + dur);
+                }
+                osc.connect(filter);
+                filter.connect(gain);
+            } else {
+                osc.connect(gain);
+            }
+
+            gain.connect(dest);
+            osc.start(t0);
+            osc.stop(t0 + dur + 0.025);
+            osc.onended = function () {
+                osc.disconnect();
+                gain.disconnect();
+                if (filter) {
+                    filter.disconnect();
+                }
+            };
+        } catch (error) {
+            // Audio can be unavailable or interrupted; gameplay never depends on it.
         }
     }
 
@@ -1847,344 +1907,6 @@ import {
         unlockEvents.forEach(function (type) {
             window.addEventListener(type, handleAudioUnlock, { capture: true, passive: true });
         });
-    }
-
-    function synthTone(dest, when, opts) {
-        if (!audioCtx || !dest) {
-            return;
-        }
-        try {
-            var t0 = Math.max(audioCtx.currentTime + 0.015, when);
-            var dur = opts.dur || 0.15;
-            var attack = Math.max(0.006, opts.attack || 0.006);
-            var osc = audioCtx.createOscillator();
-            var gain = audioCtx.createGain();
-            var filter = null;
-            var tail = gain;
-
-            osc.type = opts.type || "sine";
-            osc.frequency.setValueAtTime(opts.freq, t0);
-            if (opts.to) {
-                osc.frequency.exponentialRampToValueAtTime(opts.to, t0 + dur);
-            }
-
-            gain.gain.setValueAtTime(0.0001, t0);
-            gain.gain.linearRampToValueAtTime(opts.gain || 0.05, t0 + attack);
-            gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-            gain.gain.linearRampToValueAtTime(0, t0 + dur + 0.015);
-
-            // Per-note filters only for occasional SFX; music bass/lead pass shared filter buses as dest.
-            if (opts.filter && dest === sfxBus) {
-                filter = audioCtx.createBiquadFilter();
-                filter.type = "lowpass";
-                filter.frequency.setValueAtTime(opts.filter, t0);
-                if (opts.filterTo) {
-                    filter.frequency.exponentialRampToValueAtTime(opts.filterTo, t0 + dur);
-                }
-                osc.connect(filter);
-                filter.connect(gain);
-            } else {
-                osc.connect(gain);
-            }
-
-            tail.connect(dest);
-            osc.start(t0);
-            osc.stop(t0 + dur + 0.025);
-            osc.onended = function () {
-                osc.disconnect();
-                gain.disconnect();
-                if (filter) {
-                    filter.disconnect();
-                }
-            };
-        } catch (error) {
-            // Audio can be unavailable or interrupted; gameplay never depends on it.
-        }
-    }
-
-    function seqKick(ac, when) {
-        synthTone(musicBus, when, {
-            freq: 152,
-            to: 43,
-            dur: 0.2,
-            type: "sine",
-            gain: 0.3,
-            attack: 0.008
-        });
-    }
-
-    function seqHat(ac, when, gainValue, dur, cutoff) {
-        if (!noiseBuffer || !hatFilterNode) {
-            return;
-        }
-        try {
-            var t0 = Math.max(ac.currentTime + 0.015, when);
-            var src = ac.createBufferSource();
-            src.buffer = noiseBuffer;
-            var gain = ac.createGain();
-            gain.gain.setValueAtTime(0.0001, t0);
-            gain.gain.linearRampToValueAtTime(gainValue, t0 + 0.006);
-            gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-            gain.gain.linearRampToValueAtTime(0, t0 + dur + 0.015);
-            // Envelope gain per note feeding the single shared highpass filter (never disconnected).
-            src.connect(gain);
-            gain.connect(hatFilterNode);
-            src.start(t0);
-            src.stop(t0 + dur + 0.025);
-            src.onended = function () {
-                src.disconnect();
-                gain.disconnect();
-            };
-        } catch (error) {
-            // Ignore audio node failures.
-        }
-    }
-
-    function applyMusicMood() {
-        if (!audioCtx) {
-            return;
-        }
-        try {
-            var mood = MOODS[scheme] || MOODS.blood;
-            var now = audioCtx.currentTime;
-            if (bassFilterBus) {
-                bassFilterBus.type = "lowpass";
-                bassFilterBus.Q.setTargetAtTime(mood.bassQ, now, 0.02);
-                bassFilterBus.frequency.setTargetAtTime(mood.bassCutoff, now, 0.02);
-            }
-            if (leadFilterBus) {
-                leadFilterBus.type = "lowpass";
-                leadFilterBus.Q.setTargetAtTime(mood.leadQ, now, 0.02);
-                leadFilterBus.frequency.setTargetAtTime(mood.leadCutoff, now, 0.02);
-            }
-            if (hatFilterNode) {
-                hatFilterNode.frequency.setTargetAtTime(mood.hatCutoff || 7600, now, 0.03);
-            }
-        } catch (error) {
-            // Filter automation is best-effort across browsers.
-        }
-    }
-
-    function seqBass(when, note, dur, gainVal, mood) {
-        mood = mood || MOODS[scheme] || MOODS.blood;
-        synthTone(bassFilterBus || musicBus, when, {
-            freq: midiHz(note),
-            dur: dur,
-            type: mood.bassType,
-            gain: gainVal || mood.bassGain,
-            attack: mood.bassAttack
-        });
-    }
-
-    function seqLead(when, note, dur, mood) {
-        mood = mood || MOODS[scheme] || MOODS.blood;
-        synthTone(leadFilterBus || musicBus, when, {
-            freq: midiHz(note),
-            dur: dur * (mood.leadDur || 1),
-            type: mood.leadType,
-            gain: mood.leadGain,
-            attack: mood.leadAttack
-        });
-        if (mood.bell) {
-            synthTone(leadFilterBus || musicBus, when, {
-                freq: midiHz(note + 12),
-                dur: dur * (mood.leadDur || 1.8) * 0.8,
-                type: "sine",
-                gain: mood.leadGain * 0.26,
-                attack: 0.004
-            });
-        }
-    }
-
-    function openMusicBus() {
-        if (!audioCtx || !musicBus || musicBusOpen) {
-            return;
-        }
-        var now = audioCtx.currentTime;
-        musicBusOpen = true;
-        musicBus.gain.cancelScheduledValues(now);
-        musicBus.gain.setTargetAtTime(1.15, now, 0.03);
-    }
-
-    function closeMusicBus() {
-        if (!audioCtx || !musicBus || !musicBusOpen) {
-            return;
-        }
-        var now = audioCtx.currentTime;
-        musicBusOpen = false;
-        musicBus.gain.cancelScheduledValues(now);
-        musicBus.gain.setTargetAtTime(0, now, 0.02);
-        musicBus.gain.setValueAtTime(0, now + 0.12);
-    }
-
-    function stopSequencer() {
-        if (beat.timer) {
-            window.clearTimeout(beat.timer);
-            beat.timer = 0;
-        }
-        beat.kickTimes.length = 0;
-        closeMusicBus();
-        stopBeatPulse();
-    }
-
-    function isDoubleTime() {
-        if (!game || screen !== "play" || paused || runOver) {
-            return false;
-        }
-        if (game.combo >= 3 && game.comboTimerMs > 0) {
-            return true;
-        }
-        return mode === "timed" && game.timeLeftMs > 0 && game.timeLeftMs <= 10000;
-    }
-
-    function musicShouldSound() {
-        if (!musicOn || document.hidden) {
-            return false;
-        }
-        if (screen === "opening" && !leavingOpening) {
-            return false;
-        }
-        return !(screen === "play" && paused);
-    }
-
-    function tickSequencer() {
-        if (!musicShouldSound()) {
-            beat.timer = 0;
-            closeMusicBus();
-            return;
-        }
-
-        var ac = getAudio();
-        if (!ac) {
-            beat.timer = 0;
-            return;
-        }
-
-        if (ac.state !== "running") {
-            beat.nextNote = ac.currentTime + 0.06;
-            beat.timer = window.setTimeout(tickSequencer, 80);
-            return;
-        }
-
-        openMusicBus();
-        if (beat.nextNote < ac.currentTime) {
-            beat.nextNote = ac.currentTime + 0.05;
-        }
-
-        var neckLevel = screen === "play" && game ? game.goose.length : 1;
-        var doubleTime = isDoubleTime();
-
-        while (beat.nextNote < ac.currentTime + 0.25) {
-            // Read the live scheme per scheduled step so palette switches take effect next step.
-            var mood = MOODS[scheme] || MOODS.blood;
-            var step = beat.step;
-            var s64 = step % 64;
-            var s16 = s64 % 16;
-            var bar = Math.floor(s64 / 16) % 4;
-            var when = beat.nextNote;
-
-            if (step % 4 === 0) {
-                seqKick(ac, when);
-                beat.kickTimes.push(when);
-                if (beat.kickTimes.length > 32) {
-                    beat.kickTimes.shift();
-                }
-            }
-
-            // Adaptive layers: kick+bass at neck 1-5, hats from neck 6, lead from neck 12 (or combo).
-            if (doubleTime) {
-                seqHat(ac, when, s16 % 2 === 1 ? 0.065 : 0.036, 0.03, mood.hatCutoff);
-            } else if (neckLevel >= 6) {
-                if (s16 % 4 === 2) {
-                    seqHat(ac, when, 0.068, 0.05, mood.hatCutoff);
-                } else if (s16 % 2 === 1) {
-                    seqHat(ac, when, 0.026, 0.026, mood.hatCutoff);
-                }
-            }
-
-            if (mood.octaveBass) {
-                // Driving synthwave octave saw bass on 8th notes (plus a 16th pickup on bar ends).
-                if (s16 % 2 === 0 || s16 === 15) {
-                    var octJump = s16 % 4 === 2 ? mood.scale.length : 0;
-                    var octDeg = mood.bassBarDegrees[bar] + octJump;
-                    seqBass(
-                        when,
-                        degreeNote(mood.root, mood.scale, octDeg),
-                        STEP_SEC * mood.bassDur,
-                        mood.bassGain * (s16 % 4 === 2 ? 0.85 : 1),
-                        mood
-                    );
-                }
-            } else {
-                var hasBassStep = Object.prototype.hasOwnProperty.call(mood.bassSteps, String(s16));
-                if (hasBassStep) {
-                    var bassDeg = mood.bassBarDegrees[bar] + mood.bassSteps[s16];
-                    seqBass(
-                        when,
-                        degreeNote(mood.root, mood.scale, bassDeg),
-                        STEP_SEC * mood.bassDur * (doubleTime ? 0.7 : 1),
-                        mood.bassGain,
-                        mood
-                    );
-                } else if (doubleTime && s16 % 2 === 0) {
-                    seqBass(
-                        when,
-                        degreeNote(mood.root, mood.scale, mood.bassBarDegrees[bar] + mood.scale.length),
-                        STEP_SEC * 0.8,
-                        mood.bassGain * 0.6,
-                        mood
-                    );
-                }
-            }
-
-            var leadActive = neckLevel >= 12 || (doubleTime && neckLevel >= 6);
-            if (leadActive && mood.arp) {
-                if (doubleTime || s16 % 2 === 0) {
-                    var arpDeg = mood.bassBarDegrees[bar] + mood.arpOffsets[s16];
-                    seqLead(
-                        when,
-                        degreeNote(mood.leadRoot, mood.scale, arpDeg),
-                        STEP_SEC * (doubleTime ? 0.55 : 0.8),
-                        mood
-                    );
-                }
-            } else if (leadActive && mood.lead[s64]) {
-                seqLead(when, mood.lead[s64], STEP_SEC * (doubleTime ? 0.65 : 1.15), mood);
-            }
-
-            beat.step = (step + 1) % 64;
-            beat.nextNote += STEP_SEC;
-        }
-
-        beat.timer = window.setTimeout(tickSequencer, 50);
-    }
-
-    function syncMusic() {
-        if (!musicShouldSound()) {
-            stopSequencer();
-            return;
-        }
-        var ac = getAudio();
-        if (!ac) {
-            return;
-        }
-        openMusicBus();
-        if (!beat.timer) {
-            beat.step = 0;
-            beat.nextNote = ac.currentTime + 0.06;
-            beat.kickTimes.length = 0;
-            tickSequencer();
-        }
-    }
-
-    function musicIsAudible() {
-        return Boolean(
-            musicOn &&
-            musicShouldSound() &&
-            audioCtx &&
-            audioCtx.state === "running" &&
-            musicBusOpen
-        );
     }
 
     function playBlip() {
@@ -2332,12 +2054,7 @@ import {
             return;
         }
         var now = ac.currentTime;
-        if (kind === "eat") {
-            synthTone(sfxBus, now, { freq: 520, to: 880, dur: 0.11, gain: 0.06, type: "triangle" });
-        } else if (kind === "golden") {
-            synthTone(sfxBus, now, { freq: 660, to: 1320, dur: 0.17, gain: 0.06, type: "triangle" });
-            synthTone(sfxBus, now + 0.06, { freq: 990, dur: 0.14, gain: 0.03, type: "sine" });
-        } else if (kind === "power") {
+        if (kind === "power") {
             synthTone(sfxBus, now, { freq: 440, to: 480, dur: 0.09, gain: 0.05, type: "triangle" });
             synthTone(sfxBus, now + 0.055, { freq: 554, dur: 0.1, gain: 0.05, type: "triangle" });
             synthTone(sfxBus, now + 0.11, { freq: 659, dur: 0.15, gain: 0.05, type: "triangle" });
@@ -2506,9 +2223,11 @@ import {
     }
 
     function showView(name) {
+        if (name === "menu" || name === "opening") {
+            cancelDeathReveal();
+        }
         screen = name;
-        closeSchemeMenu(false);
-        closeStyleMenu(false);
+        closeLookMenu(false);
         closeStatsModal(false);
         closeLeaderboardModal(false);
         if (name !== "opening") {
@@ -2802,7 +2521,7 @@ import {
         }
 
         syncStepperUI();
-        syncStyleMenu();
+        syncLookMenu();
         updateTargetPills();
         updateMenuTopRow();
         syncToggles();
@@ -2812,7 +2531,7 @@ import {
         var menuPill = $("menuTarget");
         var hudPill = $("hudTarget");
         menuPill.hidden = false;
-        if (challengeTarget === null) {
+        if (challengeTarget === null || mode === "chaos") {
             menuPill.classList.add("slot-hidden");
             hudPill.hidden = true;
             syncStatusStackVisibility();
@@ -2845,7 +2564,9 @@ import {
         }
         stack.hidden =
             $("hudTarget").hidden &&
-            $("ghostStatus").hidden;
+            $("ghostStatus").hidden &&
+            $("curseStatus").hidden &&
+            $("unlockStatus").hidden;
     }
 
     function copyGhostFields(target, source, todayKey) {
@@ -3075,7 +2796,7 @@ import {
         store.set("applegeeseSfx", String(sfxOn));
         syncToggles();
         if (sfxOn) {
-            playSfx("eat");
+            playBlip();
         }
     }
 
@@ -3351,6 +3072,7 @@ import {
         // Client-only presentation / profile fields (never read by sim.js stepSim).
         g.honkFlashMs = 0;
         g.shieldFlashMs = 0;
+        g.onBeatEats = 0;
         g.particles = [];
         g.shockwaves = [];
         g.newUnlocks = [];
@@ -3358,7 +3080,7 @@ import {
         g.noticesFinalized = false;
         g.sharedGhostRun = false;
         g.sharedChallengeRecorded = false;
-        g.ghostReplay = makeGhostReplayState(selectGhostTokenForRun(), mode);
+        g.ghostReplay = mode === "chaos" ? null : makeGhostReplayState(selectGhostTokenForRun(), mode);
         g.sharedGhostRun = Boolean(g.ghostReplay && g.ghostReplay.shared);
         return g;
     }
@@ -3374,10 +3096,29 @@ import {
         return !wouldLethallyCollide(g, directionName);
     }
 
+    function mapScreenDirToWorld(screenDir) {
+        if (!game || game.mode !== "chaos" || runOver || game.over) return screenDir;
+        var v = DIRS[screenDir];
+        if (!v) return screenDir;
+        var dx = v.x, dy = v.y;
+        var ang = chaosDrawAngle || 0;
+        if (ang) {
+            // Inverse of canvas transform T(c) -> rotate(ang) -> scale(mirror,1):
+            // apply R(-ang) first to screen vector, then mirror S(m)^-1.
+            var c = Math.cos(ang), sn = Math.sin(ang);
+            var rx = dx * c + dy * sn;
+            var ry = -dx * sn + dy * c;
+            dx = rx; dy = ry;
+        }
+        if (game.chaosMirror) dx = -dx;
+        return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "down" : "up");
+    }
+
     function turn(directionName) {
         if (!game || paused || runOver || screen !== "play" || !DIRS[directionName]) {
             return;
         }
+        directionName = mapScreenDirToWorld(directionName);
 
         // Client-side turn grace only delays tick processing; input is logged inside stepSim.
         if (uiGrace && uiGrace.active) {
@@ -3407,7 +3148,7 @@ import {
         opts = opts || {};
         var lifeSec = opts.life || 0.45;
         var amount = count;
-        for (var i = 0; i < amount; i++) {
+        for (var i = 0; i < amount && g.particles.length < FX_MAX; i++) {
             var jitterSpread = opts.spread !== undefined ? opts.spread : 0.5;
             var angle = (Math.PI * 2 * i) / Math.max(1, amount) + (Math.random() - 0.5) * jitterSpread;
             var speedMin = opts.speedMin !== undefined ? opts.speedMin : 1.8;
@@ -3474,21 +3215,26 @@ import {
     }
 
     function updateParticles(g, dtSec) {
-        g.particles.forEach(function (p) {
+        var arr = g.particles;
+        var w = 0;
+        for (var i = 0; i < arr.length; i++) {
+            var p = arr[i];
             var dragFactor = Math.exp(-(p.drag !== undefined ? p.drag : 2.4) * dtSec);
             p.vx *= dragFactor;
             p.vy *= dragFactor;
             p.x += p.vx * dtSec;
             p.y += p.vy * dtSec;
             p.life -= dtSec;
-        });
-        g.particles = g.particles.filter(function (p) {
-            return p.life > 0;
-        });
+            if (p.life > 0) arr[w++] = p;
+        }
+        arr.length = w;
     }
 
     function buzzEat() {
         if (reduceMotion || typeof navigator.vibrate !== "function") {
+            return;
+        }
+        if (navigator.userActivation && !navigator.userActivation.hasBeenActive) {
             return;
         }
         try {
@@ -3498,21 +3244,87 @@ import {
         }
     }
 
+    function triggerEatHudKick() {
+        var sEl = $("scoreVal"), nEl = $("neckVal");
+        if (!sEl || !nEl) return;
+        sEl.classList.remove("saber-kick");
+        nEl.classList.remove("saber-kick");
+        void sEl.offsetWidth;
+        sEl.classList.add("saber-kick");
+        nEl.classList.add("saber-kick");
+    }
+
+    function spawnConfettiBurst(x, y, count) {
+        for (var i = 0; i < count; i++) {
+            var a = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+            var sp = 2.4 + Math.random() * 4.5;
+            spawnFx(x + 0.5, y + 0.5, Math.cos(a) * sp, Math.sin(a) * sp - 3.0, 15, 1.3, 0.16, CONFETTI_COLS[i % CONFETTI_COLS.length], 0.7, (Math.random() - 0.5) * 10);
+        }
+    }
+
     function presentSimEffects(g) {
         var fx = g.fx || [];
+        var isSaber = isSaberScene();
+        var isChaos = g.mode === "chaos";
         for (var i = 0; i < fx.length; i++) {
             var ev = fx[i];
             if (ev.type === "eat") {
-                spawnBurst(g, ev.x + 0.5, ev.y + 0.5, ev.golden ? "golden" : "apple", 10, {
-                    life: 0.6,
-                    speedMin: 2.2,
-                    speedRand: 4.4,
-                    jitter: 0.2,
-                    sizeRatio: 0.14,
-                    spread: 0.7
+                // Music engine on-beat definition: tickIdx = completedTicks - 1, tickIdx % 4 === 0.
+                var tickIdx = Math.max(0, (g.completedTicks || 0) - 1);
+                var onBeat = (tickIdx % 4) === 0;
+                g.onBeatEats = (g.onBeatEats || 0) + (onBeat ? 1 : 0);
+
+                if (isSaber) {
+                    spawnSaberEat(g, ev, onBeat);
+                } else {
+                    spawnBurst(g, ev.x + 0.5, ev.y + 0.5, ev.golden ? "golden" : "apple", 10, {
+                        life: 0.6,
+                        speedMin: 2.2,
+                        speedRand: 4.4,
+                        jitter: 0.2,
+                        sizeRatio: 0.14,
+                        spread: 0.7
+                    });
+                }
+                // Apple eat shockwave still fires on the eat tick.
+                if (!reduceMotion) {
+                    g.shockwaves.push({
+                        x: ev.x + 0.5,
+                        y: ev.y + 0.5,
+                        lifeMs: 380,
+                        maxMs: 380,
+                        colorKey: ev.golden ? "golden" : "accent"
+                    });
+                    if (g.shockwaves.length > 6) {
+                        g.shockwaves.shift();
+                    }
+                }
+                if (isChaos) {
+                    if (hasChaosCurse(g, "plusOne")) spawnPlusOne(ev.x, ev.y);
+                    if (hasChaosCurse(g, "confetti")) spawnConfettiBurst(ev.x, ev.y, 12);
+                }
+                musicEngine.onEat({
+                    golden: Boolean(ev.golden),
+                    x: ev.x,
+                    y: ev.y,
+                    ticks: g.completedTicks,
+                    sprintCompleted: Boolean(g.mode === "sprint" && g.sprintCompleted)
                 });
-                playSfx(ev.golden ? "golden" : "eat");
+                if (isTakeoverActive()) triggerEatHudKick();
                 buzzEat();
+            } else if (ev.type === "curse") {
+                musicEngine.onCurse({ curseId: ev.curseId, curses: ev.curses });
+                showCursePop(ev.label);
+                spawnChaosCurseExtras(g, ev);
+            } else if (ev.type === "bait") {
+                spawnBurst(g, ev.x + 0.5, ev.y + 0.5, "muted", 8, {
+                    life: 0.42,
+                    speedMin: 1.4,
+                    speedRand: 2.4,
+                    sizeRatio: 0.14
+                });
+                playBaitCrunch();
+                showCursePop("rotten bait · -3 neck");
             } else if (ev.type === "power") {
                 spawnBurst(g, ev.x + 0.5, ev.y + 0.5, "accent", 16);
                 playSfx("power");
@@ -3529,8 +3341,15 @@ import {
             return;
         }
         var applesBefore = g.applesEaten || 0;
+        var prevDir = g.dir;
         stepSim(g, nextInput);
         presentSimEffects(g);
+        if (g.dir !== prevDir && isSaberScene()) {
+            var traceIdx = g.trace.length - 2;
+            var cornerPos = traceIdx >= 0 ? g.trace[traceIdx] : g.goose[0];
+            spawnTurnBracket(cornerPos.x, cornerPos.y, SABER_CORE);
+            saberVis.edgeFlareMs = 120;
+        }
 
         if (g.applesEaten > applesBefore) {
             var ateCount = g.applesEaten - applesBefore;
@@ -3571,6 +3390,7 @@ import {
                 runOneSimTick(null);
             }
             updateParticles(g, dt / 1000);
+            updateSceneFx(dt / 1000);
             return;
         }
 
@@ -3602,6 +3422,1195 @@ import {
         }
 
         updateParticles(g, dt / 1000);
+        updateSceneFx(dt / 1000);
+    }
+
+    /* ---------- saber takeover & chaos scene engine (pooled, allocation-free hot path) ---------- */
+
+    var SABER_RED = "#ff2a55";
+    var SABER_BLUE = "#2a8bff";
+    var SABER_CORE = "#ffffff";
+    var SABER_GOLD = "#ffd24a";
+    var SABER_GOLD_HI = "#fff3b8";
+    var SABER_FLOOR = "#0b0b14";
+    var SABER_BG = "#05050a";
+    var SABER_LINE = "#1c1c2e";
+    var SABER_GHOST = "#7e849c";
+    var BAIT_GREY = "#8a8a96";
+    var BAIT_DARK = "#3d3d48";
+
+    var FX_MAX = 200; // global pooled fx particle cap
+    var fxPool = [];
+    for (var fxInitI = 0; fxInitI < FX_MAX; fxInitI++) {
+        fxPool.push({ x: 0, y: 0, vx: 0, vy: 0, grav: 0, drag: 0, size: 0.2, col: SABER_CORE, life: 0, maxLife: 1, rot: 0, vrot: 0 });
+    }
+    var fxActive = 0;
+
+    var SLICE_MAX = 96;
+    var halvesPool = [];
+    for (var hInitI = 0; hInitI < SLICE_MAX; hInitI++) {
+        halvesPool.push({ x: 0, y: 0, vx: 0, vy: 0, rot: 0, vrot: 0, col: SABER_RED, life: 0, maxLife: 0.4, side: 1 });
+    }
+    var halvesActive = 0;
+
+    var SLASH_MAX = 32;
+    var slashPool = [];
+    for (var slInitI = 0; slInitI < SLASH_MAX; slInitI++) {
+        slashPool.push({ x: 0, y: 0, angle: 0, col: SABER_RED, life: 0, maxLife: 0.15 });
+    }
+    var slashActive = 0;
+
+    var TURN_MAX = 24;
+    var turnPool = [];
+    for (var tInitI = 0; tInitI < TURN_MAX; tInitI++) {
+        turnPool.push({ x: 0, y: 0, col: SABER_CORE, life: 0, maxLife: 0.18 });
+    }
+    var turnActive = 0;
+
+    var LANE_MAX = 10;
+    var lanePool = [];
+    for (var lInitI = 0; lInitI < LANE_MAX; lInitI++) {
+        lanePool.push({ x: 0, y: 0, col: SABER_BLUE, life: 0, maxLife: 0.24 });
+    }
+    var laneActive = 0;
+
+    var POP_MAX = 16;
+    var popPool = [];
+    for (var pInitI = 0; pInitI < POP_MAX; pInitI++) {
+        popPool.push({ x: 0, y: 0, life: 0, maxLife: 0.65 });
+    }
+    var popActive = 0;
+
+    var CONFETTI_COLS = ["#ff2a55", "#2a8bff", "#ffd24a", "#3ddc84", "#c4a7e7", "#ffffff"];
+
+    function hslToHex(h, s, l) {
+        var sn = s / 100, ln = l / 100;
+        var c = (1 - Math.abs(2 * ln - 1)) * sn;
+        var x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+        var m = ln - c / 2;
+        var r = 0, g = 0, b = 0;
+        if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
+        else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
+        else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+        var toHex = function (v) {
+            var n = Math.round((v + m) * 255).toString(16);
+            return n.length === 1 ? "0" + n : n;
+        };
+        return "#" + toHex(r) + toHex(g) + toHex(b);
+    }
+
+    // Precomputed hue-cycling tables (goose/apples/grid use distinct offsets).
+    var HUE_GOOSE_TABLE = [];
+    var HUE_APPLE_TABLE = [];
+    var HUE_GRID_TABLE = [];
+    for (var hueI = 0; hueI < 24; hueI++) {
+        HUE_GOOSE_TABLE.push(hslToHex(hueI * 15, 88, 60));
+        HUE_APPLE_TABLE.push(hslToHex(hueI * 15 + 120, 88, 58));
+        HUE_GRID_TABLE.push(hslToHex(hueI * 15 + 240, 75, 55));
+    }
+
+    var FLOOR_BANDS = [
+        "rgba(255, 42, 85, 0.20)", "rgba(255, 42, 85, 0.15)", "rgba(42, 139, 255, 0.12)",
+        "rgba(255, 42, 85, 0.10)", "rgba(42, 139, 255, 0.08)", "rgba(255, 42, 85, 0.06)",
+        "rgba(42, 139, 255, 0.05)", "rgba(255, 42, 85, 0.03)"
+    ];
+
+    var stageCanvas = $("stageCanvas");
+    var stageCtx = stageCanvas ? stageCanvas.getContext("2d") : null;
+    var stageDpr = 1;
+    var stageW = 0;
+    var stageH = 0;
+    var stageNeedsClear = true;
+    var stageHadContent = false;
+
+    function fitStageCanvas() {
+        if (!stageCanvas || !stageCtx) return;
+        var w = appEl.clientWidth || window.innerWidth;
+        var h = appEl.clientHeight || window.innerHeight;
+        var dpr = Math.min(1.5, window.devicePixelRatio || 1);
+        stageW = w;
+        stageH = h;
+        stageDpr = dpr;
+        var pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+        if (stageCanvas.width !== pw || stageCanvas.height !== ph) {
+            stageCanvas.width = pw;
+            stageCanvas.height = ph;
+            stageNeedsClear = true;
+        }
+    }
+
+    var perfDropTier = 0;
+    var slowFrameCount = 0;
+
+    var saberVis = {
+        stepFloat: 0,
+        kickPulse: 0,
+        lastBeatIdx: -1,
+        lastEighthIdx: -1,
+        goldenStrobeEndStep: -1,
+        eatFlare: 0,
+        shakeMs: 0,
+        edgeFlareMs: 0,
+        laneFlashesTotal: 0,
+        halvesSpawnedTotal: 0,
+        slashesSpawnedTotal: 0,
+        sparksSpawnedTotal: 0,
+        shakesTotal: 0,
+        slicesTotal: 0
+    };
+
+    var chaosVisualSec = 0;
+    var chaosDrawAngle = 0;
+    var chaosTf = { angle: 0, scale: 1, mirrorX: 1, shakeX: 0, shakeY: 0, rawZoom: 1 };
+
+    var flashStamps = [-5000, -3000, -1000];
+    function allowFullFlash(nowMs) {
+        if (reduceMotion) return false;
+        var oldest = Math.min(flashStamps[0], flashStamps[1], flashStamps[2]);
+        if (nowMs - oldest < 1000) return false;
+        flashStamps[0] = flashStamps[1];
+        flashStamps[1] = flashStamps[2];
+        flashStamps[2] = nowMs;
+        return true;
+    }
+
+    var chaosDeath = { active: false, phase: "", t0: 0 };
+    var saberDeath = { active: false, t0: 0 };
+    var overRevealSeq = 0;
+    var overRevealTimer = 0;
+    var cursePopTimer = 0;
+    var hudNoticeTimer = 0;
+    var lastMultSegs = -1;
+
+    function setHidden(el, hiddenVal) {
+        if (el && el.hidden !== hiddenVal) el.hidden = hiddenVal;
+    }
+
+    function isSaberScene() {
+        var tk = activeTakeoverDef();
+        return Boolean(tk && tk.scene === "saber");
+    }
+
+    function hasChaosCurse(g, id) {
+        return Boolean(g && g.mode === "chaos" && g.curseStacks && g.curseStacks[id] > 0);
+    }
+
+    function resetScenePools() {
+        fxActive = 0;
+        halvesActive = 0;
+        slashActive = 0;
+        turnActive = 0;
+        laneActive = 0;
+        popActive = 0;
+        saberVis.kickPulse = 0;
+        saberVis.eatFlare = 0;
+        saberVis.shakeMs = 0;
+        saberVis.edgeFlareMs = 0;
+        saberVis.goldenStrobeEndStep = -1;
+        saberVis.lastBeatIdx = -1;
+        saberVis.lastEighthIdx = -1;
+        saberVis.stepFloat = 0;
+        chaosVisualSec = 0;
+        chaosDrawAngle = 0;
+        stageNeedsClear = true;
+    }
+
+    function cancelDeathReveal() {
+        overRevealSeq++;
+        if (overRevealTimer) {
+            window.clearTimeout(overRevealTimer);
+            overRevealTimer = 0;
+        }
+        chaosDeath.active = false;
+        chaosDeath.phase = "";
+        saberDeath.active = false;
+        appEl.classList.remove("chaos-still");
+        setHidden($("peaceLabel"), true);
+        setHidden($("cursePop"), true);
+        setHidden($("crtOverlay"), true);
+    }
+
+    var hudNoticeQueue = [];
+    function showTransientHudNotice(text) {
+        var el = $("unlockStatus");
+        if (!el) return;
+        window.clearTimeout(hudNoticeTimer);
+        hudNoticeQueue = hudNoticeQueue.filter(function (item) { return item !== text; });
+        hudNoticeQueue.push(text);
+        if (hudNoticeQueue.length > 2) hudNoticeQueue.shift();
+        setText(el, hudNoticeQueue.join(" · "));
+        setHidden(el, false);
+        syncStatusStackVisibility();
+        hudNoticeTimer = window.setTimeout(function () {
+            hudNoticeQueue.length = 0;
+            el.textContent = "";
+            setHidden(el, true);
+            syncStatusStackVisibility();
+        }, 2800);
+    }
+
+    function showCursePop(text) {
+        var el = $("cursePop");
+        if (!el) return;
+        window.clearTimeout(cursePopTimer);
+        setText(el, text);
+        setHidden(el, false);
+        cursePopTimer = window.setTimeout(function () {
+            setHidden(el, true);
+        }, 1450);
+    }
+
+    /* ---------- beat / bar clock (music engine events when on, tick clock when off) ---------- */
+
+    var sceneClockObj = { source: "wall", stepFloat: 0, stepSec: 0.1, barCount: 0, stepInBar: 0 };
+    function getSceneClock(nowMs) {
+        if (musicEngine && musicEngine.getBeatClock) {
+            var mc = musicEngine.getBeatClock();
+            if (mc && typeof mc.stepFloat === "number") {
+                sceneClockObj.source = "audio";
+                sceneClockObj.stepFloat = mc.stepFloat;
+                sceneClockObj.stepSec = mc.stepSec;
+                sceneClockObj.barCount = Math.floor(mc.stepFloat / 16);
+                sceneClockObj.stepInBar = ((mc.stepFloat % 16) + 16) % 16;
+                return sceneClockObj;
+            }
+        }
+        if (game && screen === "play") {
+            var stepMs = game.stepIntervalMs || 100;
+            var frac = (!paused && !runOver) ? Math.min(1, Math.max(0, tickAccMs / stepMs)) : 0;
+            var sf = (game.completedTicks || 0) + frac;
+            sceneClockObj.source = "tick";
+            sceneClockObj.stepFloat = sf;
+            sceneClockObj.stepSec = stepMs / 1000;
+            sceneClockObj.barCount = Math.floor(sf / 16);
+            sceneClockObj.stepInBar = ((sf % 16) + 16) % 16;
+            return sceneClockObj;
+        }
+        var wall = reduceMotion ? 0 : nowMs / 100;
+        sceneClockObj.source = "wall";
+        sceneClockObj.stepFloat = wall;
+        sceneClockObj.stepSec = 0.1;
+        sceneClockObj.barCount = Math.floor(wall / 16);
+        sceneClockObj.stepInBar = ((wall % 16) + 16) % 16;
+        return sceneClockObj;
+    }
+
+    function updateSceneBeatState(nowMs, rawDt) {
+        var clk = getSceneClock(nowMs);
+        saberVis.stepFloat = clk.stepFloat;
+        var beatIdx = Math.floor(clk.stepFloat / 4);
+        if (beatIdx !== saberVis.lastBeatIdx) {
+            saberVis.lastBeatIdx = beatIdx;
+            saberVis.kickPulse = 1;
+        } else if (!reduceMotion) {
+            saberVis.kickPulse = Math.max(0, saberVis.kickPulse - rawDt / 210);
+        } else {
+            saberVis.kickPulse = 0;
+        }
+
+        if (saberVis.eatFlare > 0) saberVis.eatFlare = Math.max(0, saberVis.eatFlare - rawDt / 230);
+        if (saberVis.shakeMs > 0) saberVis.shakeMs = Math.max(0, saberVis.shakeMs - rawDt);
+        if (saberVis.edgeFlareMs > 0) saberVis.edgeFlareMs = Math.max(0, saberVis.edgeFlareMs - rawDt);
+    }
+
+    /* ---------- pooled spawn helpers ---------- */
+
+    function spawnFx(x, y, vx, vy, grav, drag, size, col, life, vrot) {
+        if (fxActive >= FX_MAX) return;
+        var p = fxPool[fxActive++];
+        p.x = x; p.y = y;
+        p.vx = reduceMotion ? 0 : vx;
+        p.vy = reduceMotion ? 0 : vy;
+        p.grav = reduceMotion ? 0 : grav;
+        p.drag = drag;
+        p.size = size;
+        p.col = col;
+        p.life = life; p.maxLife = life;
+        p.vrot = reduceMotion ? 0 : (vrot || 0);
+        p.rot = p.vrot ? (Math.random() * 0.9 - 0.45) : 0;
+    }
+
+    function spawnHalf(x, y, vx, vy, col, side, angle, spin, life) {
+        if (halvesActive >= SLICE_MAX) return;
+        var p = halvesPool[halvesActive++];
+        p.x = x; p.y = y;
+        p.vx = reduceMotion ? 0 : vx;
+        p.vy = reduceMotion ? 0 : vy;
+        p.rot = reduceMotion ? angle : angle + (Math.random() - 0.5) * 0.4;
+        p.vrot = reduceMotion ? 0 : spin;
+        p.col = col;
+        p.side = side;
+        p.life = life; p.maxLife = life;
+    }
+
+    function spawnSlash(x, y, angle, col, life) {
+        if (slashActive >= SLASH_MAX) return;
+        var p = slashPool[slashActive++];
+        p.x = x; p.y = y; p.angle = angle; p.col = col;
+        p.life = life; p.maxLife = life;
+    }
+
+    function spawnTurnBracket(x, y, col) {
+        if (turnActive >= TURN_MAX) return;
+        var p = turnPool[turnActive++];
+        p.x = x; p.y = y; p.col = col;
+        p.life = 0.18; p.maxLife = 0.18;
+    }
+
+    function spawnLaneFlash(x, y, col) {
+        if (laneActive >= LANE_MAX) return;
+        var p = lanePool[laneActive++];
+        p.x = x; p.y = y; p.col = col;
+        p.life = 0.24; p.maxLife = 0.24;
+    }
+
+    function spawnPlusOne(x, y) {
+        if (popActive >= POP_MAX) return;
+        var p = popPool[popActive++];
+        p.x = x + 0.5;
+        p.y = y - 0.15;
+        p.life = 0.65; p.maxLife = 0.65;
+    }
+
+    function spawnSaberEat(g, ev, onBeat) {
+        var cx = ev.x + 0.5, cy = ev.y + 0.5;
+        var v = DIRS[g.dir] || DIRS.right;
+        var travelAngle = Math.atan2(v.y, v.x);
+        var cutAngle = travelAngle + Math.PI / 2; // perpendicular cut / halves fly sideways out of lane
+        var nx = Math.cos(cutAngle), ny = Math.sin(cutAngle);
+        // Apple alternating red/blue by index for matching slash edge colour.
+        var cubeIdx = (ev.x + ev.y) % 2;
+        var baseCol = ev.golden ? SABER_GOLD : (cubeIdx % 2 === 0 ? SABER_RED : SABER_BLUE);
+
+        // Two halves fly sideways perpendicular to travel, spin, fall & fade ~400ms.
+        var burstSpeed = 2.6;
+        var hbBefore = halvesActive;
+        spawnHalf(cx, cy, nx * burstSpeed - v.x * 0.6, ny * burstSpeed - v.y * 0.6 - 0.8, baseCol, -1, travelAngle, -5.5, 0.4);
+        spawnHalf(cx, cy, -nx * burstSpeed + v.x * 0.6, -ny * burstSpeed + v.y * 0.6 - 0.8, baseCol, 1, travelAngle, 5.5, 0.4);
+        saberVis.halvesSpawnedTotal += Math.max(0, halvesActive - hbBefore);
+
+        // Slash streak through cell (white core, coloured edges, ~150ms), 2-3 cells along travel.
+        spawnSlash(cx, cy, travelAngle, baseCol, 0.15);
+
+        // 10-16 square sparks along the cut line with gravity.
+        saberVis.slicesTotal++;
+        saberVis.slashesSpawnedTotal++;
+        var sparkCount = ev.golden ? 16 : 12;
+        saberVis.sparksSpawnedTotal += sparkCount;
+        for (var i = 0; i < sparkCount; i++) {
+            var spread = (i / Math.max(1, sparkCount - 1) - 0.5) * 2; // -1..1 along cut line
+            var vel = 3.2 + Math.random() * 4.2;
+            var svx = nx * spread * vel + (Math.random() - 0.5) * 1.6;
+            var svy = ny * spread * vel - 1.4 - Math.random() * 1.8;
+            var col = i % 3 === 0 ? SABER_CORE : (i % 2 === 0 ? baseCol : SABER_RED);
+            spawnFx(cx + nx * spread * 0.25, cy + ny * spread * 0.25, svx, svy, 18, 1.8, 0.15 + Math.random() * 0.08, col, 0.38 + Math.random() * 0.14, 0);
+        }
+
+        if (onBeat) {
+            spawnLaneFlash(ev.x, ev.y, ((ev.x + ev.y) % 2 === 0) ? SABER_RED : SABER_BLUE);
+            saberVis.laneFlashesTotal++;
+            if (!reduceMotion) {
+                saberVis.shakeMs = 120; // 1-2px shake
+                saberVis.shakesTotal++;
+            }
+        }
+
+        saberVis.eatFlare = 1;
+        if (ev.golden) {
+            var clk = getSceneClock(performance.now());
+            saberVis.goldenStrobeEndStep = clk.stepFloat + 32; // strobe lasers on 8ths for 2 bars
+        }
+    }
+
+    function spawnSaberDeathShards(g) {
+        g.particles.length = 0;
+        g.shockwaves.length = 0;
+        if (!g.goose.length) return;
+        var piecesPerCell = g.goose.length > 20 ? 2 : 4;
+        for (var i = 0; i < g.goose.length; i++) {
+            var seg = g.goose[i];
+            var cx = seg.x + 0.5, cy = seg.y + 0.5;
+            for (var k = 0; k < piecesPerCell; k++) {
+                var ang = (Math.PI * 2 * k) / piecesPerCell + Math.random() * 0.6;
+                var spd = 2.2 + Math.random() * 5.0;
+                spawnFx(cx + (k % 2 ? 0.16 : -0.16), cy + (k > 1 ? 0.16 : -0.16), Math.cos(ang) * spd, Math.sin(ang) * spd - 2.2, 22, 1.4, 0.28, i === 0 ? SABER_CORE : (i % 2 ? SABER_RED : "#ff6b8b"), 0.7, (Math.random() - 0.5) * 12);
+            }
+        }
+        for (var s = 0; s < 24; s++) {
+            var a2 = Math.random() * Math.PI * 2;
+            var v2 = 4 + Math.random() * 6;
+            var head = g.goose[0];
+            spawnFx(head.x + 0.5, head.y + 0.5, Math.cos(a2) * v2, Math.sin(a2) * v2 - 1.5, 16, 1.6, 0.13, s % 2 ? SABER_BLUE : SABER_CORE, 0.6, 0);
+        }
+    }
+
+    function playBaitCrunch() {
+        if (!sfxOn || document.hidden) return;
+        var ac = getAudio();
+        if (!ac || !sfxBus) return;
+        synthTone(sfxBus, ac.currentTime, { freq: 190, to: 72, dur: 0.16, type: "triangle", gain: 0.09 });
+        synthTone(sfxBus, ac.currentTime + 0.01, { freq: 95, to: 48, dur: 0.18, type: "sine", gain: 0.1 });
+    }
+
+    function spawnChaosCurseExtras(g, ev) {
+        if (hasChaosCurse(g, "confetti")) {
+            for (var i = 0; i < 16; i++) {
+                var a = Math.random() * Math.PI * 2;
+                var sp = 2.5 + Math.random() * 5.5;
+                spawnFx(ev.x + 0.5, ev.y + 0.5, Math.cos(a) * sp, Math.sin(a) * sp - 3.5, 15, 1.2, 0.16, CONFETTI_COLS[i % CONFETTI_COLS.length], 0.7, (Math.random() - 0.5) * 10);
+            }
+        }
+        // Brief non-flashing border pop via eat flare (no full-screen flashes).
+        saberVis.eatFlare = Math.max(saberVis.eatFlare, 0.6);
+    }
+
+    /* ---------- pooled fx update (zero allocation, compaction in place) ---------- */
+
+    function updateSceneFx(dtSec) {
+        var dt = Math.min(0.08, Math.max(0, dtSec));
+        for (var i = fxActive - 1; i >= 0; i--) {
+            var p = fxPool[i];
+            p.life -= dt;
+            if (p.life <= 0) {
+                var last = fxPool[fxActive - 1];
+                fxPool[fxActive - 1] = p;
+                fxPool[i] = last;
+                fxActive--;
+                continue;
+            }
+            var dragF = Math.exp(-p.drag * dt);
+            p.vx = p.vx * dragF;
+            p.vy = p.vy * dragF + p.grav * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.rot += p.vrot * dt;
+        }
+        for (var h = halvesActive - 1; h >= 0; h--) {
+            var hp = halvesPool[h];
+            hp.life -= dt;
+            if (hp.life <= 0) {
+                var hl = halvesPool[halvesActive - 1];
+                halvesPool[halvesActive - 1] = hp;
+                halvesPool[h] = hl;
+                halvesActive--;
+                continue;
+            }
+            if (!reduceMotion) {
+                hp.vy += 12 * dt;
+                hp.x += hp.vx * dt;
+                hp.y += hp.vy * dt;
+                hp.rot += hp.vrot * dt;
+            }
+        }
+        for (var s = slashActive - 1; s >= 0; s--) {
+            slashPool[s].life -= dt;
+            if (slashPool[s].life <= 0) {
+                var sl = slashPool[slashActive - 1];
+                slashPool[slashActive - 1] = slashPool[s];
+                slashPool[s] = sl;
+                slashActive--;
+            }
+        }
+        for (var t = turnActive - 1; t >= 0; t--) {
+            turnPool[t].life -= dt;
+            if (turnPool[t].life <= 0) {
+                var tl = turnPool[turnActive - 1];
+                turnPool[turnActive - 1] = turnPool[t];
+                turnPool[t] = tl;
+                turnActive--;
+            }
+        }
+        for (var l = laneActive - 1; l >= 0; l--) {
+            lanePool[l].life -= dt;
+            if (lanePool[l].life <= 0) {
+                var ll = lanePool[laneActive - 1];
+                lanePool[laneActive - 1] = lanePool[l];
+                lanePool[l] = ll;
+                laneActive--;
+            }
+        }
+        for (var pp = popActive - 1; pp >= 0; pp--) {
+            var pop = popPool[pp];
+            pop.life -= dt;
+            if (pop.life <= 0) {
+                var pl = popPool[popActive - 1];
+                popPool[popActive - 1] = pop;
+                popPool[pp] = pl;
+                popActive--;
+                continue;
+            }
+            if (!reduceMotion) pop.y -= 1.1 * dt;
+        }
+    }
+
+    /* ---------- pooled fx drawing (under entities) ---------- */
+
+    function drawSceneUnderlayFx(ctx, s) {
+        var i, p, alpha;
+        // Lane flashes (row + column) — on-beat saber eats only
+        for (i = 0; i < laneActive; i++) {
+            p = lanePool[i];
+            alpha = Math.max(0, p.life / p.maxLife);
+            ctx.globalAlpha = 0.17 * alpha;
+            ctx.fillStyle = p.col;
+            ctx.fillRect(0, p.y * s, GRID * s, s);
+            ctx.fillRect(p.x * s, 0, s, GRID * s);
+        }
+
+        // Slash streaks: coloured outer edges + white core (~2.5 cells)
+        ctx.lineCap = "butt";
+        for (i = 0; i < slashActive; i++) {
+            p = slashPool[i];
+            alpha = Math.max(0, p.life / p.maxLife);
+            var len = s * 2.5;
+            ctx.save();
+            ctx.translate(p.x * s, p.y * s);
+            ctx.rotate(p.angle);
+            ctx.fillStyle = p.col;
+            ctx.globalAlpha = alpha * 0.9;
+            var edgeOff = s * 0.14;
+            ctx.fillRect(-len / 2, -edgeOff - 2, len, 2);
+            ctx.fillRect(-len / 2, edgeOff, len, 2);
+            ctx.fillStyle = SABER_CORE;
+            ctx.globalAlpha = alpha;
+            ctx.fillRect(-len / 2, -1.5, len, 3);
+            ctx.restore();
+        }
+
+        // Turn corner slash brackets
+        for (i = 0; i < turnActive; i++) {
+            p = turnPool[i];
+            alpha = Math.max(0, p.life / p.maxLife);
+            var x0 = p.x * s + 2, y0 = p.y * s + 2, sz = s - 4;
+            var b = Math.max(3, s * 0.34);
+            ctx.fillStyle = p.col;
+            ctx.globalAlpha = alpha;
+            ctx.fillRect(x0, y0, b, 2);
+            ctx.fillRect(x0, y0, 2, b);
+            ctx.fillRect(x0 + sz - b, y0, b, 2);
+            ctx.fillRect(x0 + sz - 2, y0, 2, b);
+            ctx.fillRect(x0, y0 + sz - 2, b, 2);
+            ctx.fillRect(x0, y0 + sz - b, 2, b);
+            ctx.fillRect(x0 + sz - b, y0 + sz - 2, b, 2);
+            ctx.fillRect(x0 + sz - 2, y0 + sz - b, 2, b);
+        }
+
+        // Sliced apple halves (square half-rects tumbling)
+        for (i = 0; i < halvesActive; i++) {
+            p = halvesPool[i];
+            alpha = Math.max(0, p.life / p.maxLife);
+            var szH = s * 0.76;
+            ctx.save();
+            ctx.translate(p.x * s, p.y * s);
+            ctx.rotate(p.rot);
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = p.col;
+            ctx.fillRect(p.side * szH * 0.25 - szH * 0.25, -szH / 2, szH * 0.5, szH);
+            ctx.globalAlpha = alpha * 0.65;
+            ctx.fillStyle = SABER_CORE;
+            ctx.fillRect(p.side * szH * 0.25 - 1.5, -szH / 2, 2, szH); // bright cut face
+            ctx.restore();
+        }
+
+        // Pooled sparks / confetti / shatter shards
+        for (i = 0; i < fxActive; i++) {
+            p = fxPool[i];
+            alpha = Math.max(0, p.life / p.maxLife);
+            var ps = Math.max(2, Math.round(p.size * s));
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = p.col;
+            if (p.rot) {
+                ctx.save();
+                ctx.translate(p.x * s, p.y * s);
+                ctx.rotate(p.rot);
+                ctx.fillRect(-ps / 2, -ps / 2, ps, ps);
+                ctx.restore();
+            } else {
+                ctx.fillRect(Math.round(p.x * s - ps / 2), Math.round(p.y * s - ps / 2), ps, ps);
+            }
+        }
+
+        ctx.globalAlpha = 1;
+    }
+
+    function drawScenePops(ctx, s) {
+        if (!popActive) return;
+        ctx.save();
+        ctx.font = '700 ' + Math.max(10, Math.round(s * 0.52)) + 'px "IBM Plex Mono", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (var i = 0; i < popActive; i++) {
+            var p = popPool[i];
+            var alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+            var cx = p.x * s, cy = p.y * s;
+            ctx.globalAlpha = alpha * 0.85;
+            ctx.fillStyle = colors.surface || "#111";
+            ctx.fillRect(Math.round(cx - s * 0.58), Math.round(cy - s * 0.36), Math.round(s * 1.16), Math.round(s * 0.72));
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = colors.accent;
+            ctx.fillText("+1", cx, cy);
+        }
+        ctx.restore();
+    }
+
+    /* ---------- saber scene drawing helpers ---------- */
+
+    function drawSaberGridAndBorder(ctx, s, bw, bh, nowMs, clockStep) {
+        var kickPulse = reduceMotion ? 0 : saberVis.kickPulse;
+
+        // Bar light ripple travelling down the grid (16 ticks = 1 bar).
+        if (!reduceMotion) {
+            var barPhase = ((clockStep % 16) + 16) % 16 / 16;
+            var rippleY = barPhase * GRID;
+            ctx.fillStyle = SABER_BLUE;
+            for (var k = -2; k <= 2; k++) {
+                var ry = rippleY + k * 0.7;
+                if (ry < 0 || ry >= GRID) continue;
+                ctx.globalAlpha = 0.11 * (1 - Math.abs(k) * 0.32);
+                ctx.fillRect(0, ry * s, bw, Math.max(1, s * 0.8));
+            }
+        }
+
+        // Hairlines (#1c1c2e) with kick pulse glow + chaos hue offset if active
+        var gridCol = SABER_LINE;
+        var cs = game && game.mode === "chaos" ? (game.curseStacks || {}) : null;
+        if (cs && cs.hue) {
+            var hIdx = reduceMotion ? 4 : Math.floor(chaosVisualSec * 6) % 24;
+            gridCol = HUE_GRID_TABLE[hIdx];
+        }
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = gridCol;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (var i = 1; i < GRID; i++) {
+            var pos = Math.round(i * s) + 0.5;
+            ctx.moveTo(pos, 0); ctx.lineTo(pos, bh);
+            ctx.moveTo(0, pos); ctx.lineTo(bw, pos);
+        }
+        ctx.stroke();
+
+        if (kickPulse > 0.02) {
+            ctx.strokeStyle = SABER_RED;
+            ctx.globalAlpha = Math.min(0.5, kickPulse * 0.42);
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            for (var j = 4; j < GRID; j += 4) {
+                var p2 = Math.round(j * s) + 0.5;
+                ctx.moveTo(p2, 0); ctx.lineTo(p2, bh);
+                ctx.moveTo(0, p2); ctx.lineTo(bw, p2);
+            }
+            ctx.stroke();
+        }
+
+        // Neon border pulse on kick (red + blue corner accents)
+        ctx.globalAlpha = 0.55 + 0.45 * kickPulse;
+        ctx.strokeStyle = SABER_RED;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, bw - 2, bh - 2);
+        ctx.globalAlpha = 0.35 + 0.45 * kickPulse;
+        ctx.strokeStyle = SABER_BLUE;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(4, 4, bw - 8, bh - 8);
+        ctx.globalAlpha = 1;
+    }
+
+    function drawBaitAt(ctx, ax, ay, s) {
+        var inset = Math.max(2, Math.round(s * 0.16));
+        var size = Math.max(3, Math.round(s - inset * 2));
+        var ix = Math.round(ax + inset), iy = Math.round(ay + inset);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = BAIT_DARK;
+        ctx.fillRect(ix - 1, iy - 1, size + 2, size + 2);
+        ctx.fillStyle = BAIT_GREY;
+        ctx.fillRect(ix, iy, size, size);
+        // Small dark square core so decoy reads rotten at a glance.
+        ctx.fillStyle = BAIT_DARK;
+        ctx.fillRect(ix + Math.round(size * 0.3), iy + Math.round(size * 0.3), Math.max(2, Math.round(size * 0.4)), Math.max(2, Math.round(size * 0.4)));
+    }
+
+    function drawSaberApples(ctx, s, g) {
+        var kickPulse = reduceMotion ? 0 : saberVis.kickPulse;
+        var head = g.goose[0];
+        ctx.lineCap = "butt";
+        for (var i = 0; i < g.apples.length; i++) {
+            var a = g.apples[i];
+            if (a.bait) {
+                drawBaitAt(ctx, a.x * s, a.y * s, s);
+                continue;
+            }
+            var col = a.golden ? SABER_GOLD : ((a.x + a.y) % 2 === 0 ? SABER_RED : SABER_BLUE);
+            var pulseScale = reduceMotion ? 1 : (1 + 0.09 * kickPulse);
+            var size = s * 0.74 * pulseScale;
+            var cx = (a.x + 0.5) * s, cy = (a.y + 0.5) * s;
+            var half = size / 2;
+
+            // Fake glow rect behind cube
+            ctx.globalAlpha = a.golden ? 0.28 + 0.12 * kickPulse : 0.16 + 0.12 * kickPulse;
+            ctx.fillStyle = col;
+            ctx.fillRect(Math.round(cx - half - s * 0.12), Math.round(cy - half - s * 0.12), Math.round(size + s * 0.24), Math.round(size + s * 0.24));
+
+            // Cube body
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = a.golden ? SABER_GOLD_HI : col;
+            var ix = Math.round(cx - half), iy = Math.round(cy - half);
+            ctx.fillRect(ix, iy, Math.round(size), Math.round(size));
+            ctx.fillStyle = col;
+            ctx.fillRect(ix + Math.round(size * 0.18), iy + Math.round(size * 0.18), Math.round(size * 0.64), Math.round(size * 0.64));
+
+            if (a.golden) {
+                ctx.strokeStyle = SABER_GOLD;
+                ctx.lineWidth = 2;
+                ctx.strokeRect(ix + 0.5, iy + 0.5, Math.round(size) - 1, Math.round(size) - 1);
+            }
+
+            // Small chevron on cube pointing from head's approach direction toward apple
+            if (head) {
+                var ang = Math.atan2(a.y - head.y, a.x - head.x);
+                ctx.save();
+                ctx.translate(cx, cy);
+                ctx.rotate(ang);
+                ctx.strokeStyle = a.golden ? "#3a2a00" : SABER_CORE;
+                ctx.globalAlpha = a.golden ? 0.8 : 0.92;
+                ctx.lineWidth = Math.max(1.5, s * 0.09);
+                var u = s * 0.11;
+                ctx.beginPath();
+                ctx.moveTo(-u * 0.4, -u * 1.4);
+                ctx.lineTo(u * 1.1, 0);
+                ctx.lineTo(-u * 0.4, u * 1.4);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    function drawSaberGoose(ctx, segs, dir, s, g) {
+        if (!segs || !segs.length) return;
+        var kickPulse = reduceMotion ? 0 : saberVis.kickPulse;
+        var comboGlow = Math.min(1, ((g.combo || 1) - 1) / 4);
+        var flare = saberVis.eatFlare;
+        var glowAlpha = Math.min(0.5, 0.14 + comboGlow * 0.2 + flare * 0.2 + kickPulse * 0.06);
+
+        // 2-3 cell head motion trail (from sim trace; skip wrap jumps)
+        if (!reduceMotion && g.trace && g.trace.length > 1) {
+            var tn = g.trace.length;
+            for (var t = 1; t <= 3; t++) {
+                var idx = tn - 1 - t;
+                if (idx < 0) break;
+                var pt = g.trace[idx], nxt = g.trace[idx + 1];
+                if (Math.abs(pt.x - nxt.x) + Math.abs(pt.y - nxt.y) > 1.5) continue;
+                var tSize = s * (0.78 - t * 0.14);
+                ctx.globalAlpha = 0.24 - t * 0.06;
+                ctx.fillStyle = SABER_RED;
+                ctx.fillRect(Math.round((pt.x + 0.5) * s - tSize / 2), Math.round((pt.y + 0.5) * s - tSize / 2), Math.round(tSize), Math.round(tSize));
+            }
+        }
+
+        for (var i = segs.length - 1; i >= 0; i--) {
+            var head = i === 0;
+            var cellX = segs[i].x * s, cellY = segs[i].y * s;
+            var pad = s * (0.11 + 0.07 * comboGlow + 0.07 * flare);
+            // Fake bloom: larger low-alpha rect (no shadowBlur / canvas filters)
+            ctx.globalAlpha = glowAlpha * (head ? 1.2 : 0.85);
+            ctx.fillStyle = SABER_RED;
+            ctx.fillRect(Math.round(cellX - pad), Math.round(cellY - pad), Math.round(s + pad * 2), Math.round(s + pad * 2));
+
+            // Red saber body with coloured edges
+            var inset = Math.max(1, Math.round(s * (head ? 0.08 : 0.12)));
+            var bx = Math.round(cellX + inset), by = Math.round(cellY + inset);
+            var bsize = Math.max(3, Math.round(s - inset * 2));
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = SABER_RED;
+            ctx.fillRect(bx, by, bsize, bsize);
+
+            // Bright core
+            var coreFrac = head ? 0.52 : (0.34 + comboGlow * 0.14 + flare * 0.08);
+            var csz = Math.max(2, Math.round(bsize * coreFrac));
+            ctx.fillStyle = SABER_CORE;
+            ctx.fillRect(Math.round(bx + (bsize - csz) / 2), Math.round(by + (bsize - csz) / 2), csz, csz);
+        }
+
+        // Square beak accent on head
+        var hx = segs[0].x * s + s / 2, hy = segs[0].y * s + s / 2;
+        var v = DIRS[dir] || DIRS.right;
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.rotate(v.angle);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = SABER_CORE;
+        var bw2 = Math.max(3, Math.round(s * 0.22)), bh2 = Math.max(3, Math.round(s * 0.2));
+        ctx.fillRect(Math.round(s * 0.24), -Math.round(bh2 / 2), bw2, bh2);
+        ctx.restore();
+
+        if (g.active && g.active.shield > 0) {
+            ctx.globalAlpha = 0.9;
+            ctx.strokeStyle = SABER_BLUE;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(segs[0].x * s + 1, segs[0].y * s + 1, s - 2, s - 2);
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    function drawSaberGhost(ctx, st, s) {
+        if (!st || !st.segs || !st.segs.length) return;
+        ctx.save();
+        ctx.lineWidth = Math.max(1, Math.round(s * 0.07));
+        ctx.strokeStyle = SABER_GHOST; // dim desaturated outline, no bloom
+        for (var i = st.segs.length - 1; i >= 0; i--) {
+            var inset = Math.max(2, Math.round(s * 0.2));
+            ctx.globalAlpha = i === 0 ? 0.38 : 0.24;
+            ctx.strokeRect(st.segs[i].x * s + inset + 0.5, st.segs[i].y * s + inset + 0.5, Math.max(2, Math.round(s - inset * 2) - 1), Math.max(2, Math.round(s - inset * 2) - 1));
+        }
+        ctx.restore();
+    }
+
+    /* ---------- chaos visual layers (behind/under entities, static when reduced motion) ---------- */
+
+    function drawChaosRainbowTrail(ctx, g, s) {
+        if (!g.trace || g.trace.length < 2) return;
+        var n = g.trace.length;
+        for (var t = 1; t <= 10; t++) {
+            var idx = n - 1 - t;
+            if (idx < 0) break;
+            var pt = g.trace[idx], nxt = g.trace[idx + 1];
+            if (Math.abs(pt.x - nxt.x) + Math.abs(pt.y - nxt.y) > 1.5) continue;
+            var sz = s * (0.8 - t * 0.05);
+            ctx.globalAlpha = Math.max(0.06, 0.34 - t * 0.03);
+            ctx.fillStyle = colors.rainbow[(idx + (reduceMotion ? 0 : Math.floor(chaosVisualSec * 8))) % colors.rainbow.length];
+            ctx.fillRect(Math.round((pt.x + 0.5) * s - sz / 2), Math.round((pt.y + 0.5) * s - sz / 2), Math.round(sz), Math.round(sz));
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    function drawChaosOrbitGoose(ctx, g, s) {
+        if (!g.goose || !g.goose.length) return;
+        var h = g.goose[0];
+        var ang = reduceMotion ? 0.7 : chaosVisualSec * 2.3;
+        var ox = (h.x + 0.5) * s + Math.cos(ang) * s * 1.35;
+        var oy = (h.y + 0.5) * s + Math.sin(ang) * s * 1.35;
+        var u = Math.max(2, Math.round(s * 0.14));
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = colors.goose;
+        ctx.fillRect(Math.round(ox - u), Math.round(oy - u * 0.5), u * 2, u);
+        ctx.fillRect(Math.round(ox + u * 0.4), Math.round(oy - u * 1.1), u * 1.2, u * 1.2);
+        ctx.fillStyle = colors.beak;
+        ctx.fillRect(Math.round(ox + u * 1.4), Math.round(oy - u * 0.9), Math.max(2, Math.round(u * 0.6)), Math.max(2, Math.round(u * 0.6)));
+        ctx.globalAlpha = 1;
+    }
+
+    function drawChaosRgbSplit(ctx, g, s, saber) {
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = "#ff2a55";
+        for (var i = 0; i < g.goose.length; i++) {
+            var seg = g.goose[i];
+            ctx.fillRect(Math.round(seg.x * s + s * 0.14 - 3), Math.round(seg.y * s + s * 0.14), Math.round(s * 0.72), Math.round(s * 0.72));
+        }
+        ctx.fillStyle = "#00d5ff";
+        for (var j = 0; j < g.goose.length; j++) {
+            var seg2 = g.goose[j];
+            ctx.fillRect(Math.round(seg2.x * s + s * 0.14 + 3), Math.round(seg2.y * s + s * 0.14), Math.round(s * 0.72), Math.round(s * 0.72));
+        }
+        for (var a = 0; a < g.apples.length; a++) {
+            var ap = g.apples[a];
+            ctx.fillStyle = "#ff2a55";
+            ctx.fillRect(Math.round(ap.x * s + s * 0.14 - 3), Math.round(ap.y * s + s * 0.14), Math.round(s * 0.72), Math.round(s * 0.72));
+            ctx.fillStyle = "#00d5ff";
+            ctx.fillRect(Math.round(ap.x * s + s * 0.14 + 3), Math.round(ap.y * s + s * 0.14), Math.round(s * 0.72), Math.round(s * 0.72));
+        }
+        ctx.restore();
+    }
+
+    function mapChaosGridPoint(x, y, w, h, fisheye, wobble, phase) {
+        // Write into preallocated pair to avoid allocations
+        var nx = (x - w / 2) / (w / 2);
+        var ny = (y - h / 2) / (h / 2);
+        if (fisheye) {
+            var r2 = nx * nx + ny * ny;
+            var f = Math.max(0.72, 1.18 - 0.26 * r2);
+            x = w / 2 + (x - w / 2) * f;
+            y = h / 2 + (y - h / 2) * f;
+        }
+        if (wobble) {
+            x += Math.sin(y * 0.06 / (w / 300) + phase) * (w * 0.009);
+            y += Math.cos(x * 0.06 / (h / 300) + phase * 1.2) * (h * 0.009);
+        }
+        chaosPt[0] = x; chaosPt[1] = y;
+    }
+    var chaosPt = [0, 0];
+
+    function drawChaosOrSaberGrid(ctx, s, w, h, saber, cs, plainBoard, nowMs) {
+        if (!cs || plainBoard || (!cs.wobble && !cs.fisheye)) {
+            if (saber) {
+                drawSaberGridAndBorder(ctx, s, w, h, nowMs, saberVis.stepFloat);
+            } else {
+                ctx.globalAlpha = 1;
+                ctx.strokeStyle = colors.grid;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                for (var i = 1; i < GRID; i++) {
+                    var pos = Math.round(i * s) + 0.5;
+                    ctx.moveTo(pos, 0); ctx.lineTo(pos, h);
+                    ctx.moveTo(0, pos); ctx.lineTo(w, pos);
+                }
+                ctx.stroke();
+            }
+            return;
+        }
+
+        var fisheye = Boolean(cs.fisheye) && perfDropTier < 1;
+        var wobble = Boolean(cs.wobble) && perfDropTier < 1;
+        var phase = reduceMotion ? 1.5 : chaosVisualSec * 3.2;
+        ctx.globalAlpha = cs.hue ? 0.45 : 0.75;
+        ctx.strokeStyle = cs.hue ? HUE_GRID_TABLE[reduceMotion ? 4 : Math.floor(chaosVisualSec * 6) % 24] : colors.grid;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        var segs = (fisheye || wobble) ? 8 : 1;
+        for (var gi = 1; gi < GRID; gi++) {
+            var lineP = gi * s;
+            // Vertical line
+            mapChaosGridPoint(lineP, 0, w, h, fisheye, wobble, phase);
+            ctx.moveTo(chaosPt[0], chaosPt[1]);
+            for (var k = 1; k <= segs; k++) {
+                mapChaosGridPoint(lineP, (h * k) / segs, w, h, fisheye, wobble, phase + k * 0.25);
+                ctx.lineTo(chaosPt[0], chaosPt[1]);
+            }
+            // Horizontal line
+            mapChaosGridPoint(0, lineP, w, h, fisheye, wobble, phase + gi * 0.3);
+            ctx.moveTo(chaosPt[0], chaosPt[1]);
+            for (var m = 1; m <= segs; m++) {
+                mapChaosGridPoint((w * m) / segs, lineP, w, h, fisheye, wobble, phase + m * 0.25);
+                ctx.lineTo(chaosPt[0], chaosPt[1]);
+            }
+        }
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+    }
+
+    /* ---------- backdrop stage canvas (#stageCanvas behind board) ---------- */
+
+    function drawLaserBeam(ctx, x0, y0, angle, length, col, alpha) {
+        var x1 = x0 + Math.cos(angle) * length;
+        var y1 = y0 + Math.sin(angle) * length;
+        ctx.lineCap = "butt";
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = alpha * 0.14;
+        ctx.lineWidth = 11;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        ctx.globalAlpha = alpha * 0.38;
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        ctx.globalAlpha = Math.min(1, alpha);
+        ctx.strokeStyle = SABER_CORE;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        ctx.globalAlpha = 1;
+    }
+
+    function drawSaberStageBackdrop(ctx, nowMs, targetRect, clockStep) {
+        var W = stageW, H = stageH;
+        var left = targetRect.left, right = targetRect.right, bottom = targetRect.bottom, top = targetRect.top;
+        var bw = targetRect.width || 300;
+
+        // Perspective floor glow below board (stacked precomputed bands + converging rays, no gradients per frame)
+        if (perfDropTier < 1 && bottom < H) {
+            var bandH = (H - bottom) / 8;
+            for (var b = 0; b < 8; b++) {
+                ctx.globalAlpha = 1;
+                ctx.fillStyle = FLOOR_BANDS[b];
+                ctx.fillRect(0, bottom + b * bandH, W, bandH + 1);
+            }
+            ctx.strokeStyle = SABER_BLUE;
+            ctx.globalAlpha = 0.18;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            var vanX = (left + right) / 2;
+            for (var r = -5; r <= 5; r++) {
+                ctx.moveTo(vanX + r * (bw / 12), bottom);
+                ctx.lineTo(vanX + r * (W / 5), H);
+            }
+            for (var lineY = 1; lineY <= 6; lineY++) {
+                var frac = (lineY / 6) * (lineY / 6);
+                var yy = bottom + frac * (H - bottom);
+                ctx.moveTo(0, yy); ctx.lineTo(W, yy);
+            }
+            ctx.stroke();
+        }
+
+        // Thin side light strips along board edges (left red, right blue) + turn edge flare
+        var flare = saberVis.edgeFlareMs > 0 ? (saberVis.edgeFlareMs / 120) : 0;
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = SABER_RED;
+        ctx.globalAlpha = 0.18 + 0.2 * flare;
+        ctx.fillRect(left - 8, top, 7, bottom - top);
+        ctx.fillStyle = SABER_RED;
+        ctx.globalAlpha = 0.85 + 0.15 * flare;
+        ctx.fillRect(left - 5, top, 2, bottom - top);
+        ctx.fillStyle = SABER_BLUE;
+        ctx.globalAlpha = 0.18 + 0.2 * flare;
+        ctx.fillRect(right + 1, top, 7, bottom - top);
+        ctx.fillStyle = SABER_BLUE;
+        ctx.globalAlpha = 0.85 + 0.15 * flare;
+        ctx.fillRect(right + 3, top, 2, bottom - top);
+        ctx.globalAlpha = 1;
+
+        // Two lasers sweeping from bottom corners on each downbeat; pattern changes every 8 bars.
+        // Reduced motion: static faint beams, no sweep, no strobe. Auto-drop tier 2 skips lasers.
+        if (perfDropTier < 2 || reduceMotion) {
+            var barCount = Math.floor(clockStep / 16);
+            var pattern = Math.floor(Math.max(0, barCount) / 8) % 4;
+            var beatPhase = reduceMotion ? 0.5 : ((clockStep / 4) % 1 + 1) % 1;
+            var sweep = reduceMotion ? 0 : Math.sin(beatPhase * Math.PI * 2) * 0.42;
+            var lAng = -Math.PI / 2, rAng = -Math.PI / 2;
+            if (pattern === 0) {
+                lAng = -Math.PI / 2 + 0.35 + sweep;
+                rAng = -Math.PI / 2 - 0.35 - sweep;
+            } else if (pattern === 1) {
+                lAng = -Math.PI / 2 - 0.45 + sweep * 0.8;
+                rAng = -Math.PI / 2 + 0.45 - sweep * 0.8;
+            } else if (pattern === 2) {
+                lAng = -Math.PI / 2 + 0.62 + sweep * 0.5;
+                rAng = -Math.PI / 2 + 0.62 - sweep * 0.5;
+            } else {
+                lAng = -Math.PI / 2 + 0.12 + sweep * 1.3;
+                rAng = -Math.PI / 2 + 0.28 + sweep * 1.3;
+            }
+
+            var beamAlpha = 0.55;
+            if (clockStep < saberVis.goldenStrobeEndStep && !reduceMotion) {
+                // Golden apple: strobe lasers on every 8th for 2 bars.
+                var eighth = Math.floor(clockStep * 2);
+                beamAlpha = (eighth % 2 === 0) ? 0.95 : 0.12;
+                lAng += (eighth % 4 === 0 ? 0.22 : -0.22);
+                rAng -= (eighth % 4 === 0 ? 0.22 : -0.22);
+            } else if (reduceMotion) {
+                beamAlpha = 0.24;
+            }
+
+            var diag = Math.hypot(W, H);
+            drawLaserBeam(ctx, W * 0.05, H, lAng, diag, SABER_RED, beamAlpha);
+            drawLaserBeam(ctx, W * 0.95, H, rAng, diag, SABER_BLUE, beamAlpha);
+        }
+    }
+
+    function drawChaosBackdropExtras(ctx, nowMs, rect, cs) {
+        var cx = rect.left + rect.width / 2;
+        var cy = rect.top + rect.height / 2;
+
+        // 4-way kaleidoscope background (low alpha, symmetric, static in reduced motion; auto-drop tier 1)
+        if (cs.kaleido && perfDropTier < 1) {
+            var baseA = reduceMotion ? 0.6 : chaosVisualSec * 0.45;
+            var rad = Math.max(rect.width, rect.height) * 0.62;
+            ctx.save();
+            ctx.fillStyle = SABER_BLUE;
+            for (var i = 0; i < 12; i++) {
+                var a = baseA + i * (Math.PI / 6);
+                var rr = rad * (0.55 + ((i * 7) % 5) * 0.12);
+                var dx = Math.cos(a) * rr, dy = Math.sin(a) * rr * 0.72;
+                var sz = 8 + (i % 3) * 5;
+                ctx.globalAlpha = 0.2;
+                ctx.fillStyle = i % 2 === 0 ? SABER_RED : SABER_BLUE;
+                ctx.fillRect(cx + dx - sz / 2, cy + dy - sz / 2, sz, sz);
+                ctx.fillRect(cx - dx - sz / 2, cy + dy - sz / 2, sz, sz);
+                ctx.fillRect(cx + dx - sz / 2, cy - dy - sz / 2, sz, sz);
+                ctx.fillRect(cx - dx - sz / 2, cy - dy - sz / 2, sz, sz);
+            }
+            ctx.restore();
+        }
+
+        // Ghost board copy at 25% rotating opposite (behind real board; auto-drop tier 1)
+        if (cs.ghostBoard && perfDropTier < 1 && game && game.goose) {
+            ctx.save();
+            ctx.globalAlpha = 0.25;
+            ctx.translate(cx, cy);
+            var gAngle = reduceMotion ? -0.5 : (-chaosDrawAngle * 2 - chaosVisualSec * 0.32);
+            ctx.rotate(gAngle);
+            ctx.scale(1.12, 1.12);
+            var gs = rect.width / GRID;
+            ctx.strokeStyle = colors.accent;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (var g = 1; g < GRID; g += 2) {
+                var p = -rect.width / 2 + g * gs;
+                ctx.moveTo(p, -rect.height / 2); ctx.lineTo(p, rect.height / 2);
+                ctx.moveTo(-rect.width / 2, p); ctx.lineTo(rect.width / 2, p);
+            }
+            ctx.stroke();
+            for (var k = 0; k < game.goose.length; k++) {
+                var seg = game.goose[k];
+                ctx.strokeRect(-rect.width / 2 + seg.x * gs + 1, -rect.height / 2 + seg.y * gs + 1, gs - 2, gs - 2);
+            }
+            ctx.restore();
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    var stageRectObj = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    function drawStageBackdrop(nowMs, clockStep) {
+        if (!stageCtx) return;
+        if (!stageW || !stageH || stageCanvas.width !== Math.round(stageW * stageDpr)) {
+            fitStageCanvas();
+        }
+        stageCtx.setTransform(stageDpr, 0, 0, stageDpr, 0, 0);
+
+        var isChaosRun = Boolean(game && game.mode === "chaos" && (screen === "play" || screen === "over"));
+        var plainChaos = isChaosRun && (game.over || chaosDeath.active);
+        var saber = isSaberScene() && !plainChaos && screen !== "opening";
+        var cs = (isChaosRun && !plainChaos) ? (game.curseStacks || {}) : null;
+        var wantKaleido = Boolean(cs && cs.kaleido && perfDropTier < 1);
+        var wantGhost = Boolean(cs && cs.ghostBoard && perfDropTier < 1);
+
+        if (!saber && !wantKaleido && !wantGhost) {
+            if (stageHadContent || stageNeedsClear) {
+                stageCtx.clearRect(0, 0, stageW, stageH);
+                stageHadContent = false;
+                stageNeedsClear = false;
+            }
+            return;
+        }
+
+        stageCtx.clearRect(0, 0, stageW, stageH);
+        stageHadContent = true;
+
+        // Target rect on screen relative to #app
+        var appRect = appEl.getBoundingClientRect();
+        var rect = stageRectObj;
+        if (screen === "play" || screen === "over") {
+            var br = boardBox.getBoundingClientRect();
+            rect.left = br.left - appRect.left;
+            rect.top = br.top - appRect.top;
+            rect.right = br.right - appRect.left;
+            rect.bottom = br.bottom - appRect.top;
+            rect.width = br.width;
+            rect.height = br.height;
+        } else {
+            // Menu preview stage uses the menu column frame
+            var col = $("menu") && !$("menu").hidden ? $("menu").querySelector(".menu-col") : null;
+            var cr = col ? col.getBoundingClientRect() : null;
+            if (cr && cr.width) {
+                rect.left = cr.left - appRect.left - 12;
+                rect.top = cr.top - appRect.top - 8;
+                rect.right = cr.right - appRect.left + 12;
+                rect.bottom = cr.bottom - appRect.top + 8;
+                rect.width = cr.width + 24;
+                rect.height = cr.height + 16;
+            } else {
+                var side = Math.min(stageW, stageH) * 0.6;
+                rect.left = (stageW - side) / 2;
+                rect.top = (stageH - side) / 2;
+                rect.right = (stageW + side) / 2;
+                rect.bottom = (stageH + side) / 2;
+                rect.width = side;
+                rect.height = side;
+            }
+        }
+
+        if (saber) {
+            drawSaberStageBackdrop(stageCtx, nowMs, rect, clockStep);
+        }
+        if (cs) {
+            drawChaosBackdropExtras(stageCtx, nowMs, rect, cs);
+        }
     }
 
     /* ---------- board drawing ---------- */
@@ -3642,13 +4651,13 @@ import {
         drawBoard();
     }
 
-    function drawAppleAt(ax, ay, s, golden) {
+    function drawAppleAt(ax, ay, s, golden, tintColor) {
         var inset = Math.max(1, Math.round(s * 0.11));
         var size = Math.max(2, Math.round(s - inset * 2));
         var ix = Math.round(ax + inset);
         var iy = Math.round(ay + inset);
 
-        boardCtx.fillStyle = golden ? colors.golden : colors.apple;
+        boardCtx.fillStyle = tintColor || (golden ? colors.golden : colors.apple);
         boardCtx.fillRect(ix, iy, size, size);
 
         var shine = Math.max(2, Math.round(s * 0.12));
@@ -3672,7 +4681,7 @@ import {
         );
     }
 
-    function drawGooseShape(segs, dir, s, alpha, isGhost, rainbowActive) {
+    function drawGooseShape(segs, dir, s, alpha, isGhost, rainbowActive, tintColor) {
         if (!segs.length) {
             return;
         }
@@ -3698,7 +4707,9 @@ import {
             var size = Math.max(2, Math.round(s - inset * 2));
 
             var segColor;
-            if (style === "gold" && !isGhost) {
+            if (tintColor) {
+                segColor = tintColor;
+            } else if (style === "gold" && !isGhost) {
                 segColor = "#f4c44e";
             } else if (isGhost) {
                 segColor = colors.goose;
@@ -3712,7 +4723,13 @@ import {
                 segColor = colors.goose;
             }
 
-            if (style === "gold" && !isGhost) {
+            if (tintColor) {
+                boardCtx.fillStyle = segColor;
+                boardCtx.fillRect(px, py, size, size);
+                boardCtx.strokeStyle = colors.gooseEdge;
+                boardCtx.lineWidth = 1;
+                boardCtx.strokeRect(px + 0.5, py + 0.5, Math.max(1, size - 1), Math.max(1, size - 1));
+            } else if (style === "gold" && !isGhost) {
                 boardCtx.fillStyle = "#f4c44e";
                 boardCtx.fillRect(px, py, size, size);
                 boardCtx.strokeStyle = "#ffe08a";
@@ -3865,9 +4882,9 @@ import {
             return;
         }
         boardCtx.save();
-        boardCtx.strokeStyle = colors.accent;
         boardCtx.lineWidth = 1;
         g.shockwaves.forEach(function (w) {
+            boardCtx.strokeStyle = w.colorKey ? (colors[w.colorKey] || colors.accent) : colors.accent;
             var progress = Math.min(1, Math.max(0, 1 - w.lifeMs / w.maxMs));
             var half = s * (0.32 + progress * 3.2);
             var cx = w.x * s;
@@ -4015,6 +5032,74 @@ import {
         });
     }
 
+    var dashWrapPattern = [6, 6];
+
+    function drawPlainClassicBoard(bw, bh, s) {
+        boardCtx.fillStyle = colors.surface;
+        boardCtx.fillRect(0, 0, bw, bh);
+        boardCtx.globalAlpha = 1;
+        boardCtx.strokeStyle = colors.grid;
+        boardCtx.lineWidth = 1;
+        boardCtx.beginPath();
+        for (var i = 1; i < GRID; i++) {
+            var pos = Math.round(i * s) + 0.5;
+            boardCtx.moveTo(pos, 0); boardCtx.lineTo(pos, bh);
+            boardCtx.moveTo(0, pos); boardCtx.lineTo(bw, pos);
+        }
+        boardCtx.stroke();
+
+        for (var a = 0; a < game.apples.length; a++) {
+            var ap = game.apples[a];
+            if (!ap.bait) drawAppleAt(ap.x * s, ap.y * s, s, ap.golden);
+        }
+        boardCtx.globalAlpha = 1;
+        for (var g = game.goose.length - 1; g >= 0; g--) {
+            var seg = game.goose[g];
+            var inset = Math.max(1, Math.round(s * (g === 0 ? 0.1 : 0.15)));
+            boardCtx.fillStyle = colors.goose;
+            boardCtx.fillRect(Math.round(seg.x * s + inset), Math.round(seg.y * s + inset), Math.max(2, Math.round(s - inset * 2)), Math.max(2, Math.round(s - inset * 2)));
+        }
+    }
+
+    function drawSaberDeathFrame(bw, bh, s, nowMs) {
+        var elapsed = nowMs - saberDeath.t0;
+        var blackout = elapsed < 150;
+        var appBlackout = appEl.classList.contains("saber-blackout");
+        if (appBlackout !== blackout) appEl.classList.toggle("saber-blackout", blackout);
+
+        if (blackout) {
+            boardCtx.globalAlpha = 1;
+            boardCtx.fillStyle = "#000000";
+            boardCtx.fillRect(0, 0, bw, bh);
+            setHidden($("crtOverlay"), true);
+            return;
+        }
+
+        // Shards stage (after 150ms black cut + single 70ms red flash)
+        boardCtx.globalAlpha = 1;
+        boardCtx.fillStyle = SABER_FLOOR;
+        boardCtx.fillRect(0, 0, bw, bh);
+        boardCtx.strokeStyle = SABER_LINE;
+        boardCtx.lineWidth = 1;
+        boardCtx.beginPath();
+        for (var i = 1; i < GRID; i++) {
+            var pos = Math.round(i * s) + 0.5;
+            boardCtx.moveTo(pos, 0); boardCtx.lineTo(pos, bh);
+            boardCtx.moveTo(0, pos); boardCtx.lineTo(bw, pos);
+        }
+        boardCtx.stroke();
+
+        drawSceneUnderlayFx(boardCtx, s);
+
+        if (elapsed < 220) {
+            boardCtx.globalAlpha = 0.36; // one red flash under 40% overlay cap
+            boardCtx.fillStyle = SABER_RED;
+            boardCtx.fillRect(0, 0, bw, bh);
+            boardCtx.globalAlpha = 1;
+        }
+        setHidden($("crtOverlay"), true);
+    }
+
     function drawBoard() {
         if (!game || !boardCssSize) {
             return;
@@ -4023,75 +5108,222 @@ import {
         var w = boardCanvas.width / dpr;
         var h = boardCanvas.height / dpr;
         var s = w / GRID;
+        var nowMs = performance.now();
 
         boardCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-        // Solid scheme surface keeps gameplay crisp over the ink canvas.
-        boardCtx.fillStyle = colors.surface;
-        boardCtx.fillRect(0, 0, w, h);
+        var isChaos = game.mode === "chaos";
+        var saber = isSaberScene();
 
-        // Subtle alternating ~3% contrast tiles for lanes (works on dark and light schemes).
-        boardCtx.save();
-        boardCtx.fillStyle = colors.text || colors.muted;
-        boardCtx.globalAlpha = 0.03;
-        for (var ty = 0; ty < GRID; ty++) {
-            for (var tx = 0; tx < GRID; tx++) {
-                if ((tx + ty) % 2 === 1) {
-                    var tileX = Math.round(tx * s);
-                    var tileY = Math.round(ty * s);
-                    var tileW = Math.max(1, Math.round((tx + 1) * s) - tileX);
-                    var tileH = Math.max(1, Math.round((ty + 1) * s) - tileY);
-                    boardCtx.fillRect(tileX, tileY, tileW, tileH);
+        if (saberDeath.active && saber) {
+            drawSaberDeathFrame(w, h, s, nowMs);
+            return;
+        }
+
+        var plainChaos = isChaos && (game.over || runOver);
+        if (plainChaos) {
+            setHidden($("crtOverlay"), true);
+            boardBox.classList.remove("wrap-open");
+            drawPlainClassicBoard(w, h, s);
+            return;
+        }
+        setHidden($("crtOverlay"), !(isChaos && Boolean(game.curseStacks && game.curseStacks.crt)));
+
+        var cs = isChaos ? (game.curseStacks || {}) : null;
+
+        // Standard path for classic/hollow/stripe/crown/glitch/gold outside chaos: untouched visuals.
+        if (!saber && !isChaos) {
+            boardCtx.fillStyle = colors.surface;
+            boardCtx.fillRect(0, 0, w, h);
+            boardCtx.save();
+            boardCtx.fillStyle = colors.text || colors.muted;
+            boardCtx.globalAlpha = 0.03;
+            for (var ty = 0; ty < GRID; ty++) {
+                for (var tx = 0; tx < GRID; tx++) {
+                    if ((tx + ty) % 2 === 1) {
+                        var tileX = Math.round(tx * s);
+                        var tileY = Math.round(ty * s);
+                        var tileW = Math.max(1, Math.round((tx + 1) * s) - tileX);
+                        var tileH = Math.max(1, Math.round((ty + 1) * s) - tileY);
+                        boardCtx.fillRect(tileX, tileY, tileW, tileH);
+                    }
                 }
             }
-        }
-        boardCtx.restore();
+            boardCtx.restore();
 
-        boardCtx.strokeStyle = colors.grid;
-        boardCtx.lineWidth = 1;
-        boardCtx.beginPath();
-        for (var i = 1; i < GRID; i++) {
-            var pos = Math.round(i * s) + 0.5;
-            boardCtx.moveTo(pos, 0);
-            boardCtx.lineTo(pos, h);
-            boardCtx.moveTo(0, pos);
-            boardCtx.lineTo(w, pos);
-        }
-        boardCtx.stroke();
+            boardCtx.strokeStyle = colors.grid;
+            boardCtx.lineWidth = 1;
+            boardCtx.beginPath();
+            for (var i = 1; i < GRID; i++) {
+                var pos = Math.round(i * s) + 0.5;
+                boardCtx.moveTo(pos, 0);
+                boardCtx.lineTo(pos, h);
+                boardCtx.moveTo(0, pos);
+                boardCtx.lineTo(w, pos);
+            }
+            boardCtx.stroke();
 
-        if (mode === "wrapped") {
+            if (mode === "wrapped") {
+                boardCtx.save();
+                boardCtx.strokeStyle = colors.wrap;
+                boardCtx.lineWidth = 1.5;
+                boardCtx.setLineDash(dashWrapPattern);
+                boardCtx.strokeRect(3, 3, w - 6, h - 6);
+                boardCtx.restore();
+            }
+
+            var ghostDraw = (!runOver && !game.over && isGhostEnabled()) ? getGhostSegments(game) : null;
+            if (ghostDraw) {
+                drawGhostReplayOutline(ghostDraw, s);
+            }
+            drawPowerups(game, s);
+            game.apples.forEach(function (apple) {
+                drawAppleAt(apple.x * s, apple.y * s, s, apple.golden);
+            });
+            if (!runOver && !game.over) {
+                drawGooseShape(game.goose, game.dir, s, 1, false, game.active.rainbow > 0);
+                drawActivePowerupIndicators(game);
+            }
+            drawHonkShockwaves(game, s);
+            drawParticles(game, s);
+            return;
+        }
+
+        // Saber takeover or chaos (or chaos stacked on saber) path.
+        var rotActive = Boolean(cs && cs.rotate && !reduceMotion);
+        var breatheActive = Boolean(cs && cs.breathe && !reduceMotion);
+        var angle = rotActive ? ((chaosVisualSec * (Math.PI * 2 / 12)) % (Math.PI * 2)) : 0;
+        chaosDrawAngle = angle;
+
+        var rawZoom = 1;
+        var bScale = 1;
+        if (breatheActive) {
+            var clk = getSceneClock(nowMs);
+            var p2 = ((clk.stepFloat / 32) % 1 + 1) % 1;
+            var breathNorm = (Math.sin(p2 * Math.PI * 2 - Math.PI / 2) + 1) / 2;
+            rawZoom = 0.92 + 0.16 * breathNorm; // 0.92..1.08 per 2 bars
+            bScale = rawZoom / 1.08; // keep max scaled board inside canvas so entities never clip
+        }
+        chaosTf.rawZoom = rawZoom;
+        chaosTf.angle = angle;
+        chaosTf.scale = (rotActive ? 0.68 : 1) * bScale;
+        chaosTf.mirrorX = (isChaos && game.chaosMirror) ? -1 : 1;
+        chaosTf.shakeX = 0;
+        chaosTf.shakeY = 0;
+        if (saber && saberVis.shakeMs > 0 && !reduceMotion) {
+            var sh = 1.6 * (saberVis.shakeMs / 120);
+            chaosTf.shakeX = Math.sin(nowMs * 0.14) * sh;
+            chaosTf.shakeY = Math.cos(nowMs * 0.17) * sh;
+        }
+
+        // Outer canvas background
+        boardCtx.globalAlpha = 1;
+        boardCtx.fillStyle = saber ? SABER_BG : colors.ground;
+        boardCtx.fillRect(0, 0, w, h);
+
+        boardCtx.save();
+        boardCtx.translate(w / 2 + chaosTf.shakeX, h / 2 + chaosTf.shakeY);
+        if (chaosTf.angle) boardCtx.rotate(chaosTf.angle);
+        if (chaosTf.scale !== 1 || chaosTf.mirrorX !== 1) {
+            boardCtx.scale(chaosTf.scale * chaosTf.mirrorX, chaosTf.scale);
+        }
+        boardCtx.translate(-w / 2, -h / 2);
+
+        // Board floor
+        boardCtx.globalAlpha = 1;
+        boardCtx.fillStyle = saber ? SABER_FLOOR : colors.surface;
+        boardCtx.fillRect(0, 0, w, h);
+
+        if (!saber) {
             boardCtx.save();
-            boardCtx.strokeStyle = colors.wrap;
-            boardCtx.lineWidth = 1.5;
-            boardCtx.setLineDash([s * 0.35, s * 0.35]);
-            boardCtx.strokeRect(3, 3, w - 6, h - 6);
+            boardCtx.fillStyle = colors.text || colors.muted;
+            boardCtx.globalAlpha = 0.03;
+            for (var ty2 = 0; ty2 < GRID; ty2++) {
+                for (var tx2 = 0; tx2 < GRID; tx2++) {
+                    if ((tx2 + ty2) % 2 === 1) {
+                        boardCtx.fillRect(tx2 * s, ty2 * s, Math.ceil(s), Math.ceil(s));
+                    }
+                }
+            }
             boardCtx.restore();
         }
 
-        var ghostDraw = (!runOver && !game.over && isGhostEnabled()) ? getGhostSegments(game) : null;
-        if (ghostDraw) {
-            drawGhostReplayOutline(ghostDraw, s);
+        drawChaosOrSaberGrid(boardCtx, s, w, h, saber, cs, false, nowMs);
+
+        // Wall / wrap border (clear change on wrap flip curse)
+        if (mode === "wrapped" || (isChaos && game.chaosWrap)) {
+            boardCtx.save();
+            boardCtx.strokeStyle = colors.wrap;
+            boardCtx.lineWidth = 2;
+            boardCtx.setLineDash(dashWrapPattern);
+            boardCtx.strokeRect(3, 3, w - 6, h - 6);
+            boardCtx.restore();
+        } else if (isChaos) {
+            boardCtx.save();
+            boardCtx.globalAlpha = 0.85;
+            boardCtx.strokeStyle = saber ? SABER_RED : colors.accent;
+            boardCtx.lineWidth = 2;
+            boardCtx.strokeRect(1.5, 1.5, w - 3, h - 3);
+            boardCtx.restore();
+        }
+        var wrapOpenClass = Boolean(isChaos && game.chaosWrap);
+        if (boardBox.classList.contains("wrap-open") !== wrapOpenClass) {
+            boardBox.classList.toggle("wrap-open", wrapOpenClass);
+        }
+
+        // All effects / particles / shockwaves UNDER entities so head & apples stay 100% readable.
+        drawSceneUnderlayFx(boardCtx, s);
+        if (game.shockwaves && game.shockwaves.length) drawHonkShockwaves(game, s);
+        if (game.particles && game.particles.length) drawParticles(game, s);
+        drawScenePops(boardCtx, s);
+
+        if (cs && cs.rainbow) drawChaosRainbowTrail(boardCtx, game, s);
+        if (cs && cs.orbit) drawChaosOrbitGoose(boardCtx, game, s);
+        if (cs && cs.rgb && perfDropTier < 2) drawChaosRgbSplit(boardCtx, game, s, saber);
+
+        var ghostDraw2 = (!runOver && !game.over && isGhostEnabled()) ? getGhostSegments(game) : null;
+        if (ghostDraw2) {
+            if (saber) drawSaberGhost(boardCtx, ghostDraw2, s);
+            else drawGhostReplayOutline(ghostDraw2, s);
         }
 
         drawPowerups(game, s);
 
-        game.apples.forEach(function (apple) {
-            drawAppleAt(apple.x * s, apple.y * s, s, apple.golden);
-        });
+        var hueIdx = cs && cs.hue ? (reduceMotion ? 3 : Math.floor(chaosVisualSec * 6) % 24) : -1;
+        if (saber) {
+            drawSaberApples(boardCtx, s, game);
+        } else {
+            for (var ai = 0; ai < game.apples.length; ai++) {
+                var ap = game.apples[ai];
+                if (ap.bait) {
+                    drawBaitAt(boardCtx, ap.x * s, ap.y * s, s);
+                } else {
+                    drawAppleAt(ap.x * s, ap.y * s, s, ap.golden, hueIdx >= 0 ? HUE_APPLE_TABLE[hueIdx] : null);
+                }
+            }
+        }
 
         if (!runOver && !game.over) {
-            drawGooseShape(
-                game.goose,
-                game.dir,
-                s,
-                1,
-                false,
-                game.active.rainbow > 0
-            );
+            if (saber) {
+                drawSaberGoose(boardCtx, game.goose, game.dir, s, game);
+            } else {
+                drawGooseShape(
+                    game.goose,
+                    game.dir,
+                    s,
+                    1,
+                    false,
+                    game.active.rainbow > 0 || Boolean(cs && cs.rainbow),
+                    hueIdx >= 0 ? HUE_GOOSE_TABLE[hueIdx] : null
+                );
+            }
+        }
+
+        boardCtx.restore();
+
+        if (!runOver && !game.over) {
             drawActivePowerupIndicators(game);
         }
-        drawHonkShockwaves(game, s);
-        drawParticles(game, s);
     }
 
     /* ---------- run lifecycle, HUD & beat pulse ---------- */
@@ -4137,10 +5369,28 @@ import {
             Math.min(SPRINT_APPLES, game.applesEaten || 0) + "/" + SPRINT_APPLES
         );
 
+        var isChaosHud = mode === "chaos" && game.mode === "chaos";
+        var showMult = Boolean(game && screen === "play" && !runOver && (isTakeoverActive() || isChaosHud));
         var showCombo = game.combo > 1 && game.comboTimerMs > 0 && !runOver;
-        $("comboVal").hidden = !showCombo;
-        if (showCombo) {
+        $("comboVal").hidden = !showCombo || showMult;
+        if (showCombo && !showMult) {
             setText($("comboVal"), "×" + game.combo);
+        }
+
+        var showCurseHud = Boolean(isChaosHud && screen === "play" && !runOver);
+        setHidden($("curseStatus"), !showCurseHud);
+        if (showCurseHud) setText($("curseStatus"), "curses " + (game.cursesActive || 0));
+        setHidden($("multWrap"), !showMult);
+        if (showMult) {
+            var cb = game.combo || 1;
+            var segs = cb >= 5 ? 4 : (cb >= 4 ? 3 : (cb >= 2 ? 2 : 1));
+            if (segs !== lastMultSegs) {
+                lastMultSegs = segs;
+                var labels = ["x1", "x2", "x4", "x8"];
+                setText($("multLabel"), labels[segs - 1]);
+                var bars = $("multMeter").querySelectorAll("i");
+                bars.forEach(function (bar, bi) { bar.classList.toggle("on", bi < segs); });
+            }
         }
 
         if (
@@ -4206,7 +5456,7 @@ import {
     }
 
     function challengeTargetBeatenNow(g, completed, timeMs) {
-        if (!g || challengeTarget === null) {
+        if (!g || challengeTarget === null || g.mode === "chaos") {
             return false;
         }
         if (g.mode === "sprint") {
@@ -4234,6 +5484,11 @@ import {
         if (game.goose.length >= 40) {
             unlockStyle("glitch");
         }
+        if ((game.onBeatEats || 0) >= 16) {
+            unlockStyle("saber");
+            lifetimeStats.bestOnBeatRun = Math.max(lifetimeStats.bestOnBeatRun || 0, game.onBeatEats);
+            unlockAchievement("onBeat");
+        }
         if (game.score >= 500) {
             lifetimeStats.bestRunScore = Math.max(lifetimeStats.bestRunScore, game.score);
             unlockAchievement("survivor");
@@ -4251,6 +5506,10 @@ import {
 
     function triggerBeatPulse() {
         kickCount++;
+        if (isTakeoverActive()) {
+            saberVis.kickPulse = 1;
+            return;
+        }
         var cls = kickCount % 2 === 0 ? "kick-a" : "kick-b";
         boardBox.classList.remove("kick-a", "kick-b");
         $("scoreMetric").classList.remove("kick-a", "kick-b");
@@ -4342,8 +5601,20 @@ import {
             return;
         }
         closeStatsModal(false);
-        closeSchemeMenu(false);
-        closeStyleMenu(false);
+        closeLookMenu(false);
+        cancelDeathReveal();
+        resetScenePools();
+        lastMultSegs = -1;
+        window.clearTimeout(cursePopTimer);
+        window.clearTimeout(hudNoticeTimer);
+        hudNoticeQueue.length = 0;
+        setHidden($("unlockStatus"), true);
+        appEl.classList.remove("saber-blackout");
+        $("scoreVal").classList.remove("saber-kick");
+        $("neckVal").classList.remove("saber-kick");
+        if (mode === "chaos") {
+            challengeTarget = null;
+        }
         refreshHighScores();
         game = makeGame();
         setupRunTicket();
@@ -4375,6 +5646,7 @@ import {
         showView("play");
         syncPadUI();
         fitBoard();
+        fitStageCanvas();
         updateHud();
         drawBoard();
 
@@ -4387,6 +5659,7 @@ import {
         } catch (error) {
             boardCanvas.focus();
         }
+        musicEngine.resetRun();
         syncMusic();
     }
 
@@ -4413,8 +5686,7 @@ import {
         if (runOver || !game) {
             return;
         }
-        closeSchemeMenu(false);
-        closeStyleMenu(false);
+        closeLookMenu(false);
         closeStatsModal(false);
         checkRunMilestones();
 
@@ -4445,6 +5717,8 @@ import {
             runDay: g.seedDay || (g.mode === "daily" ? dailyDay : utcDayKey(0)),
             timeMs: timeMs,
             sprintCompleted: sprintCompleted,
+            curses: g.cursesActive || 0,
+            best: 0,
             bestTimeMs: 0,
             ghostToken: encodeGhostToken(g),
             inputs: g.inputs,
@@ -4459,6 +5733,9 @@ import {
         }
         if (g.mode === "daily") {
             lifetimeStats.dailyRuns += 1;
+        }
+        if (!sprintCompleted) {
+            lifetimeStats.deaths = (lifetimeStats.deaths || 0) + 1;
         }
         updateRunLifetimeStats(g, false);
 
@@ -4475,6 +5752,7 @@ import {
             }
         } else {
             var summary = commitRun(result.score, g);
+            result.best = summary.best;
             highScores[g.mode] = summary.best;
             if (g.mode === "daily") {
                 lifetimeStats.bestDailyStreak = Math.max(
@@ -4505,7 +5783,7 @@ import {
 
         setText(
             $("overLabel"),
-            sprintCompleted ? "sprint complete" : (reason === "time" ? "time's up" : "game over")
+            g.mode === "chaos" ? "the goose is at peace" : (sprintCompleted ? "sprint complete" : (reason === "time" ? "time's up" : "game over"))
         );
 
         var challengeEl = $("overChallenge");
@@ -4568,8 +5846,11 @@ import {
             g.mode === "sprint"
                 ? "Sprint summary: time " + formatSprintTime(result.timeMs) +
                     ", best " + (result.bestTimeMs ? formatSprintTime(result.bestTimeMs) : "none")
-                : "Run summary: score " + result.score + ", neck " + result.neck +
-                    ", " + result.golden + " golden apples"
+                : (g.mode === "chaos"
+                    ? "Chaos summary: the goose is at peace, score " + result.score + ", " + result.curses +
+                        " curses survived, local best " + result.best
+                    : "Run summary: score " + result.score + ", neck " + result.neck +
+                        ", " + result.golden + " golden apples")
         );
 
         var gridEl = $("shareGrid");
@@ -4590,7 +5871,7 @@ import {
         // Only today/yesterday seeds are submittable; older days are unranked practice (no post bar).
         var runDay = result.runDay || (result.mode === "daily" ? result.day : utcDayKey(0));
         var dayPostable = runDay === utcDayKey(0) || runDay === utcDayKey(-1);
-        var canPost = dayPostable && ((result.mode === "daily") || Boolean(result.sprintCompleted)) && !reviewSession;
+        var canPost = result.mode !== "chaos" && dayPostable && ((result.mode === "daily") || Boolean(result.sprintCompleted)) && !reviewSession;
         var ticketBlocked = canPost && runTicketEligibleForRun && runTicketFailed;
         if (ticketBlocked) {
             canPost = false;
@@ -4609,6 +5890,8 @@ import {
             setText($("postStatus"), "");
             if (ticketBlocked) {
                 setText($("shareNote"), "offline run · can't rank");
+            } else if (canPost) {
+                setText($("shareNote"), "post to share your card");
             }
         }
         track("run_end", result.mode || mode);
@@ -4621,9 +5904,79 @@ import {
         }
 
         verifyLiveReplay(g, result);
-        spawnGooseExplosion(g);
+
+        if (g.mode === "chaos") {
+            // Chaos death: snap to still, silent, plain classic board -> peace -> Game Over.
+            musicEngine.silenceImmediately();
+            resetScenePools();
+            g.particles.length = 0;
+            g.shockwaves.length = 0;
+            setHidden($("cursePop"), true);
+            setHidden($("crtOverlay"), true);
+            setHidden($("peaceLabel"), true);
+            chaosDeath.active = true;
+            chaosDeath.phase = "still";
+            chaosDeath.t0 = performance.now();
+            appEl.classList.add("chaos-still");
+            drawBoard();
+            var cSeq = ++overRevealSeq;
+            overRevealTimer = window.setTimeout(function () {
+                if (cSeq !== overRevealSeq || game !== g || !runOver) return;
+                chaosDeath.phase = "peace";
+                setHidden($("peaceLabel"), false);
+                drawBoard();
+            }, 500);
+            window.setTimeout(function () {
+                if (cSeq !== overRevealSeq || game !== g || !runOver) return;
+                finishDelayedGameOver(g, sprintCompleted, canPost);
+            }, 1450);
+        } else if (isSaberScene()) {
+            // Saber death: shatter into sliced cell shards + sparks (replaces explode for this style).
+            musicEngine.stopSequencer(0.03);
+            fxActive = 0; halvesActive = 0; slashActive = 0; laneActive = 0; turnActive = 0; popActive = 0;
+            saberDeath.active = true;
+            saberDeath.t0 = performance.now();
+            spawnSaberDeathShards(g);
+            var sSeq = ++overRevealSeq;
+            drawBoard();
+            window.setTimeout(function () {
+                if (sSeq !== overRevealSeq || game !== g || !runOver) return;
+                finishDelayedGameOver(g, sprintCompleted, canPost);
+            }, 560);
+        } else {
+            spawnGooseExplosion(g);
+            drawBoard();
+            musicEngine.onRunEnd(Boolean(sprintCompleted));
+            if (!sprintCompleted) {
+                playSfx("over");
+            }
+            presentGameOverScreen(sprintCompleted, canPost);
+        }
+    }
+
+    function finishDelayedGameOver(g, sprintCompleted, canPost) {
+        if (game !== g || !runOver) return;
+        overRevealTimer = 0;
+        chaosDeath.active = false;
+        chaosDeath.phase = "";
+        saberDeath.active = false;
+        fxActive = 0;
+        halvesActive = 0;
+        appEl.classList.remove("chaos-still", "saber-blackout");
+        setHidden($("peaceLabel"), true);
+        if (g.mode !== "chaos") {
+            musicEngine.onRunEnd(Boolean(sprintCompleted));
+        }
         drawBoard();
-        playSfx(sprintCompleted ? "golden" : "over");
+        if (g.mode !== "chaos" && !sprintCompleted) {
+            playSfx("over");
+        } else if (g.mode === "chaos") {
+            playBlip();
+        }
+        presentGameOverScreen(sprintCompleted, canPost);
+    }
+
+    function presentGameOverScreen(sprintCompleted, canPost) {
         showView("over");
         syncPadUI();
         gameOverShownAt = performance.now();
@@ -4674,6 +6027,9 @@ import {
 
     function challengeShareUrl() {
         var m = result.mode || mode;
+        if (m === "chaos") {
+            return SHARE_ORIGIN;
+        }
         if (m === "sprint") {
             if (!result.sprintCompleted) {
                 return "";
@@ -4717,6 +6073,9 @@ import {
 
     function shareCardHeadText() {
         var m = result.mode || mode;
+        if (m === "chaos") {
+            return "applegeese · chaos";
+        }
         if (m === "sprint") {
             return "applegeese · sprint · " + formatSprintSeconds(result.timeMs) + "s";
         }
@@ -4727,6 +6086,9 @@ import {
     }
 
     function shareCardStatsBaseText() {
+        if ((result.mode || mode) === "chaos") {
+            return "score " + result.score + " · " + (result.curses || 0) + " curses survived · best " + (result.best || 0);
+        }
         if ((result.mode || mode) === "sprint") {
             var best = result.bestTimeMs || lifetimeStats.bestSprintMs;
             var bestLabel = best ? formatSprintTime(best) : "—";
@@ -4742,6 +6104,9 @@ import {
     }
 
     function shareTextBody() {
+        if ((result.mode || mode) === "chaos") {
+            return "applegeese chaos · " + Math.round(result.score || 0) + " · " + (result.curses || 0) + " curses survived";
+        }
         return [shareCardHeadText(), shareCardStatsText()].concat(buildShareGridLines()).join("\n");
     }
 
@@ -4869,17 +6234,35 @@ import {
         window.open(url, "_blank", "noopener,noreferrer");
     }
 
+    function socialShareText() {
+        if (lastPostedRun && lastPostedRun.id) {
+            return postedShareText() + "\n" + postedShareUrl();
+        }
+        return fullShareText();
+    }
+
     function shareToX() {
         track("share", "x");
+        if (lastPostedRun && lastPostedRun.id) {
+            recordRunShare(lastPostedRun.id);
+            openShareIntent(
+                "https://twitter.com/intent/tweet?text=" + encodeURIComponent(postedShareText()) +
+                "&url=" + encodeURIComponent(postedShareUrl())
+            );
+            return;
+        }
         openShareIntent(
-            "https://twitter.com/intent/tweet?text=" + encodeURIComponent(fullShareText())
+            "https://twitter.com/intent/tweet?text=" + encodeURIComponent(socialShareText())
         );
     }
 
     function shareToBluesky() {
         track("share", "bluesky");
+        if (lastPostedRun && lastPostedRun.id) {
+            recordRunShare(lastPostedRun.id);
+        }
         openShareIntent(
-            "https://bsky.app/intent/compose?text=" + encodeURIComponent(fullShareText())
+            "https://bsky.app/intent/compose?text=" + encodeURIComponent(socialShareText())
         );
     }
 
@@ -4962,8 +6345,7 @@ import {
         if (statsModalOpen) {
             return;
         }
-        closeSchemeMenu(false);
-        closeStyleMenu(false);
+        closeLookMenu(false);
         closeLeaderboardModal(false);
         lastStatsTrigger = trigger || $("menuStatsBtn");
         statsModalOpen = true;
@@ -5480,8 +6862,7 @@ import {
     }
 
     function openLeaderboardModal(initialMode, trigger) {
-        closeSchemeMenu(false);
-        closeStyleMenu(false);
+        closeLookMenu(false);
         closeStatsModal(false);
         lbSelectedMode = (initialMode === "sprint" || initialMode === "weekly") ? initialMode : "daily";
         track("lb_open", lbSelectedMode);
@@ -6244,6 +7625,7 @@ import {
             : (mode === "daily" ? dailyDay : utcDayKey(0));
         runTicketEligibleForRun = Boolean(
             !reviewSession &&
+            mode !== "chaos" &&
             (mode === "daily" || mode === "sprint") &&
             (seedDay === utcDayKey(0) || seedDay === utcDayKey(-1))
         );
@@ -6491,6 +7873,7 @@ import {
             }
             if (out.ok) {
                 var d = out.data;
+                setText($("shareNote"), "");
                 currentRunTicket = null;
                 postInFlight = false;
                 saveLbOwnId(runMode, postDay, d.id);
@@ -7237,51 +8620,13 @@ import {
             return;
         }
 
-        var ddEl = activeDropdownEl();
-        if (ddEl) {
+        if (lookMenuOpen) {
             if (key === "Escape") {
                 e.preventDefault();
-                if (schemeMenuOpen) {
-                    closeSchemeMenu(true);
-                } else {
-                    closeStyleMenu(true);
-                }
+                closeLookMenu(true);
                 return;
             }
-            if (key === " " || e.code === "Space") {
-                // Space must never resume the game while a dropdown is open.
-                e.preventDefault();
-                if (!e.repeat) {
-                    var focused = document.activeElement;
-                    if (
-                        focused &&
-                        focused.classList &&
-                        focused.classList.contains("dropdown-option") &&
-                        ddEl.contains(focused)
-                    ) {
-                        focused.click();
-                    }
-                }
-                return;
-            }
-            if (key === "ArrowDown") {
-                e.preventDefault();
-                focusDropdownOption(1, ddEl);
-                return;
-            }
-            if (key === "ArrowUp") {
-                e.preventDefault();
-                focusDropdownOption(-1, ddEl);
-                return;
-            }
-            if (key === "Home" || key === "End") {
-                e.preventDefault();
-                focusDropdownOption(key === "Home" ? "first" : "last", ddEl);
-                return;
-            }
-            if (key !== "Tab" && key !== "Enter") {
-                return;
-            }
+            return;
         }
 
         if (anyDropdownOpen()) {
@@ -7471,25 +8816,47 @@ import {
 
     /* ---------- main frame loop ---------- */
 
+    var lastFrameCostMs = 0;
+    var rawDtProbe = 0;
     function frame(now) {
+        var frameStartMs = performance.now();
         var rawDt = lastFrame ? Math.min(1000, Math.max(0, now - lastFrame)) : 16.7;
         lastFrame = now;
+        rawDtProbe = rawDt;
 
-        if (reduceMotion) {
+        var heavyMode = isTakeoverActive() || (game && game.mode === "chaos");
+
+        if (chaosDeath.active || appEl.classList.contains("saber-blackout")) {
+            // Keep board/ink still during peace/blackout snap.
+        } else if (reduceMotion) {
             if (inkDirty || blooms.length) {
                 var active = paintInk(now);
                 inkDirty = active;
             }
-        } else if (inkDirty || now - lastInkPaint >= 30) {
-            paintInk(now);
-            inkDirty = false;
+        } else {
+            var inkInterval = heavyMode ? 120 : 30;
+            if (inkDirty || now - lastInkPaint >= inkInterval) {
+                paintInk(now);
+                inkDirty = false;
+            }
         }
 
         updateVisualBeat(now);
+        if (!paused && !document.hidden) {
+            updateSceneBeatState(now, rawDt);
+        }
 
         if (screen === "play" && game) {
             updateHonkEffects(rawDt);
-            if (!paused && !runOver && !document.hidden && !anyOverlayOpen()) {
+            if (saberDeath.active) {
+                updateSceneFx(Math.min(rawDt, 80) / 1000);
+                drawBoard();
+            } else if (chaosDeath.active) {
+                // Board drawn on phase transitions only (strictly still).
+            } else if (!paused && !runOver && !document.hidden && !anyOverlayOpen()) {
+                if (game.mode === "chaos") {
+                    chaosVisualSec += Math.min(rawDt, 100) / 1000;
+                }
                 updatePlaying(rawDt);
                 if (screen === "play") {
                     drawBoard();
@@ -7508,6 +8875,23 @@ import {
             }
         }
 
+        var stClock = getSceneClock(now);
+        drawStageBackdrop(now, stClock.stepFloat);
+
+        lastFrameCostMs = performance.now() - frameStartMs;
+        // Auto-drop heaviest visual layers if frame interval or render work exceeds 20ms for 30 consecutive frames.
+        if (heavyMode && screen === "play" && !paused && !runOver) {
+            if ((rawDt > 20 && rawDt < 250) || lastFrameCostMs > 20) {
+                slowFrameCount = Math.min(120, slowFrameCount + 1);
+            } else {
+                slowFrameCount = Math.max(0, slowFrameCount - 0.5);
+            }
+            if (slowFrameCount >= 30) {
+                perfDropTier = Math.min(2, perfDropTier + 1);
+                slowFrameCount = 0;
+            }
+        }
+
         window.requestAnimationFrame(frame);
     }
 
@@ -7520,9 +8904,11 @@ import {
     function track(event, dim) {
         try {
             if (reviewSession || !analyticsMap) return;
+            if (game && game.mode === "chaos" && (screen === "play" || (screen === "over" && result && result.mode === "chaos"))) return;
             var e = String(event || "").slice(0, 32);
             if (!e) return;
             var d = dim === undefined || dim === null ? "" : String(dim).slice(0, 32);
+            if (d === "chaos") return;
             var key = e + "\u0000" + d;
             var entry = analyticsMap.get(key);
             if (entry) {
@@ -7550,6 +8936,9 @@ import {
 
     function flushAnalyticsBeacon() {
         try {
+            if (game && game.mode === "chaos" && (screen === "play" || (screen === "over" && result && result.mode === "chaos"))) {
+                return;
+            }
             if (!analyticsMap || !analyticsMap.size || typeof navigator.sendBeacon !== "function") {
                 return;
             }
@@ -7635,36 +9024,22 @@ import {
         });
     });
 
-    document.querySelectorAll("[data-palette-trigger]").forEach(function (btn) {
+    document.querySelectorAll("[data-look-trigger]").forEach(function (btn) {
         btn.addEventListener("click", function () {
-            toggleSchemeMenu(btn);
-        });
-    });
-
-    document.querySelectorAll("[data-style-trigger]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-            toggleStyleMenu(btn);
+            toggleLookMenu(btn);
         });
     });
 
     document.addEventListener("pointerdown", function (e) {
         var target = e.target;
-        if (schemeMenuOpen) {
-            var menuEl = $("schemeMenu");
+        if (lookMenuOpen) {
+            var menuEl = $("lookMenu");
             if (
+                menuEl &&
                 !menuEl.contains(target) &&
-                !(target.closest && target.closest("[data-palette-trigger]"))
+                !(target.closest && target.closest("[data-look-trigger]"))
             ) {
-                closeSchemeMenu(false);
-            }
-        }
-        if (styleMenuOpen) {
-            var styleEl = $("styleMenu");
-            if (
-                !styleEl.contains(target) &&
-                !(target.closest && target.closest("[data-style-trigger]"))
-            ) {
-                closeStyleMenu(false);
+                closeLookMenu(false);
             }
         }
     });
@@ -7912,10 +9287,9 @@ import {
         }
     }
 
-    buildSchemeMenu();
-    buildStyleMenu();
+    buildLookMenu();
     buildModeDots();
-    syncStyleMenu();
+    syncLookMenu();
     syncStepperUI();
     syncPadToggle();
     refreshHighScores();

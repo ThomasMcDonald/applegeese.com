@@ -20,7 +20,72 @@ export const MAX_GHOST_BYTES = 400;
 const LEGACY_GHOST_GRID = 20;
 const B64_URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-const SUPPORTED_MODES = ["classic", "daily", "wrapped", "timed", "sprint"];
+export const SUPPORTED_MODES = ["classic", "daily", "wrapped", "timed", "sprint", "chaos"];
+
+export const CHAOS_GAMEPLAY_CURSES = ["speed", "wrapFlip", "extraApple", "driftApple", "mirror", "rottenBait"];
+export const CHAOS_VISUAL_CURSES = [
+    "hue", "rotate", "breathe", "wobble", "rainbow", "orbit", "ghostBoard",
+    "rgb", "fisheye", "plusOne", "confetti", "kaleido", "crt"
+];
+
+export const CHAOS_CURSE_LABELS = {
+    speed: "speed",
+    wrapFlip: "wrap flip",
+    extraApple: "extra apple",
+    driftApple: "drift apple",
+    mirror: "mirror",
+    rottenBait: "rotten bait",
+    hue: "hue cycle",
+    rotate: "board spin",
+    breathe: "breathe",
+    wobble: "wobbly lines",
+    rainbow: "rainbow trail",
+    orbit: "tiny goose",
+    ghostBoard: "ghost board",
+    rgb: "rgb split",
+    fisheye: "fisheye",
+    plusOne: "+1 pops",
+    confetti: "confetti",
+    kaleido: "kaleidoscope",
+    crt: "crt scanlines"
+};
+
+function shuffledCopy(list, rng) {
+    const out = list.slice();
+    for (let i = out.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tmp = out[i];
+        out[i] = out[j];
+        out[j] = tmp;
+    }
+    return out;
+}
+
+export function buildChaosDeck(seed) {
+    const s = seed >>> 0;
+    const gp = shuffledCopy(CHAOS_GAMEPLAY_CURSES, mulberry32((s ^ 0x9e3779b9) >>> 0));
+    const vis = shuffledCopy(CHAOS_VISUAL_CURSES, mulberry32((s ^ 0x85ebca6b) >>> 0));
+    const deck = new Array(CHAOS_GAMEPLAY_CURSES.length + CHAOS_VISUAL_CURSES.length);
+    const slotTaken = new Uint8Array(deck.length);
+    // Gameplay curses land at most once per 3 apples and never back-to-back.
+    for (let k = 0; k < gp.length; k++) {
+        const slot = 2 + k * 3;
+        slotTaken[slot] = 1;
+        deck[slot] = { id: gp[k], kind: "gameplay", label: CHAOS_CURSE_LABELS[gp[k]] };
+    }
+    let vi = 0;
+    for (let i = 0; i < deck.length; i++) {
+        if (!slotTaken[i]) {
+            const id = vis[vi++];
+            deck[i] = { id: id, kind: "visual", label: CHAOS_CURSE_LABELS[id] };
+        }
+    }
+    return deck;
+}
+
+function wrapsWalls(sim) {
+    return sim.mode === "wrapped" || (sim.mode === "chaos" && Boolean(sim.chaosWrap));
+}
 
 export const DIRS = {
     up: { x: 0, y: -1, angle: -Math.PI / 2 },
@@ -126,7 +191,7 @@ function isTightPocket(sim, x, y, bodySet) {
         const nx = x + offsets[i][0];
         const ny = y + offsets[i][1];
         if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) {
-            if (sim.mode !== "wrapped") {
+            if (!wrapsWalls(sim)) {
                 blocked++;
             }
             continue;
@@ -155,7 +220,7 @@ function appleCandidateCells(sim, cells) {
     const v = DIRS[sim.dir] || DIRS.right;
     let ax = sim.goose[0].x + v.x;
     let ay = sim.goose[0].y + v.y;
-    if (sim.mode === "wrapped") {
+    if (wrapsWalls(sim)) {
         ax = (ax + GRID) % GRID;
         ay = (ay + GRID) % GRID;
     }
@@ -208,7 +273,118 @@ function recomputeSpeed(sim) {
         baseSpeed *= 1.5;
     }
     sim.speed = Math.min(5, baseSpeed);
-    sim.stepIntervalMs = Math.max(50, 100 / Math.sqrt(sim.speed));
+    if (sim.mode === "chaos") {
+        sim.stepIntervalMs = Math.max(55, (100 / Math.sqrt(sim.speed)) * (sim.chaosSpeedMult || 1));
+    } else {
+        sim.stepIntervalMs = Math.max(50, 100 / Math.sqrt(sim.speed));
+    }
+}
+
+function countChaosApples(sim, bait) {
+    let n = 0;
+    for (let i = 0; i < sim.apples.length; i++) {
+        if (Boolean(sim.apples[i].bait) === bait) n++;
+    }
+    return n;
+}
+
+function spawnChaosApple(sim, bait) {
+    if (bait && countChaosApples(sim, true) >= 1) return;
+    const cells = appleCandidateCells(sim, freeCells(sim));
+    if (!cells.length) return;
+    const cell = cells[Math.floor(nextRandom(sim) * cells.length)];
+    if (bait) {
+        sim.apples.push({ x: cell.x, y: cell.y, golden: false, bait: true });
+    } else {
+        const isGolden = nextRandom(sim) < 0.15;
+        sim.apples.push({ x: cell.x, y: cell.y, golden: isGolden });
+    }
+}
+
+function applyChaosCurseEffect(sim, id, intensify) {
+    if (id === "speed") {
+        sim.chaosSpeedMult = Math.max(0.3, (sim.chaosSpeedMult || 1) * 0.96);
+        recomputeSpeed(sim);
+    } else if (id === "wrapFlip") {
+        sim.chaosWrap = !sim.chaosWrap;
+    } else if (id === "extraApple") {
+        sim.chaosTargetApples = Math.min(4, Math.max(2, (sim.chaosTargetApples || 1) + (intensify ? 1 : 1)));
+        while (countChaosApples(sim, false) < sim.chaosTargetApples) {
+            const before = sim.apples.length;
+            spawnChaosApple(sim, false);
+            if (sim.apples.length === before) break;
+        }
+    } else if (id === "driftApple") {
+        sim.chaosDriftEvery = sim.chaosDriftEvery ? Math.max(3, sim.chaosDriftEvery - 2) : 8;
+    } else if (id === "mirror") {
+        sim.chaosMirror = true;
+    } else if (id === "rottenBait") {
+        sim.chaosBait = true;
+        spawnChaosApple(sim, true);
+    }
+}
+
+function applyNextChaosCurse(sim, ax, ay) {
+    const deck = sim.chaosDeck;
+    const idx = sim.curseIndex || 0;
+    let curseId, label, intensify = false;
+    if (idx < deck.length) {
+        curseId = deck[idx].id;
+        label = deck[idx].label;
+    } else {
+        intensify = true;
+        const base = deck[(idx - deck.length) % deck.length];
+        curseId = base.id;
+        label = "intensify · " + base.label;
+    }
+    sim.curseStacks[curseId] = (sim.curseStacks[curseId] || 0) + 1;
+    sim.curseIndex = idx + 1;
+    sim.cursesActive = (sim.cursesActive || 0) + 1;
+    sim.cursesSurvived = sim.cursesActive;
+    sim.curseMultiplier = 1 + 0.25 * sim.cursesActive;
+    applyChaosCurseEffect(sim, curseId, intensify);
+    sim.lastCurseId = curseId;
+    sim.lastCurseLabel = label;
+    sim.curseHistory.push({ index: idx, id: curseId, label: label, intensify: intensify, tick: sim.completedTicks });
+    sim.fx.push({
+        type: "curse",
+        curseId: curseId,
+        label: label,
+        intensify: intensify,
+        curses: sim.cursesActive,
+        x: ax,
+        y: ay
+    });
+}
+
+const CHAOS_DRIFT_DIRS = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
+
+function driftChaosApples(sim) {
+    const every = sim.chaosDriftEvery;
+    if (!every || every <= 0) return;
+    const group = Math.floor(sim.completedTicks / every);
+    for (let i = 0; i < sim.apples.length; i++) {
+        const a = sim.apples[i];
+        for (let attempt = 0; attempt < 4; attempt++) {
+            const d = CHAOS_DRIFT_DIRS[(group + i + attempt) % 4];
+            const nx = (a.x + d.x + GRID) % GRID;
+            const ny = (a.y + d.y + GRID) % GRID;
+            let blocked = false;
+            for (let g = 0; g < sim.goose.length; g++) {
+                if (sim.goose[g].x === nx && sim.goose[g].y === ny) { blocked = true; break; }
+            }
+            if (!blocked) {
+                for (let o = 0; o < sim.apples.length; o++) {
+                    if (o !== i && sim.apples[o].x === nx && sim.apples[o].y === ny) { blocked = true; break; }
+                }
+            }
+            if (!blocked) {
+                a.x = nx;
+                a.y = ny;
+                break;
+            }
+        }
+    }
 }
 
 function vectorName(v) {
@@ -236,7 +412,7 @@ function findShieldEscape(sim) {
         if (!c.name) continue;
         let nx = sim.goose[0].x + c.v.x;
         let ny = sim.goose[0].y + c.v.y;
-        if (sim.mode === "wrapped") {
+        if (wrapsWalls(sim)) {
             nx = (nx + GRID) % GRID;
             ny = (ny + GRID) % GRID;
         } else if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) {
@@ -300,7 +476,7 @@ export function wouldCollide(sim, dirName) {
     const out = nx < 0 || ny < 0 || nx >= GRID || ny >= GRID;
 
     if (out) {
-        if (sim.mode === "wrapped") {
+        if (wrapsWalls(sim)) {
             nx = (nx + GRID) % GRID;
             ny = (ny + GRID) % GRID;
         } else if (sim.active.shield <= 0) {
@@ -374,10 +550,33 @@ export function createSim(options) {
         fx: []
     };
 
+    if (mode === "chaos") {
+        sim.chaosWrap = false;
+        sim.chaosSpeedMult = 1;
+        sim.chaosTargetApples = 1;
+        sim.chaosDriftEvery = 0;
+        sim.chaosMirror = false;
+        sim.chaosBait = false;
+        sim.cursesActive = 0;
+        sim.cursesSurvived = 0;
+        sim.curseIndex = 0;
+        sim.curseStacks = {};
+        sim.curseHistory = [];
+        sim.lastCurseId = null;
+        sim.lastCurseLabel = "";
+        sim.curseMultiplier = 1;
+        sim.baitEaten = 0;
+        sim.chaosDeck = buildChaosDeck(seed);
+    }
+
     recomputeSpeed(sim);
-    spawnApple(sim);
-    spawnApple(sim);
-    spawnApple(sim);
+    if (mode === "chaos") {
+        spawnChaosApple(sim, false);
+    } else {
+        spawnApple(sim);
+        spawnApple(sim);
+        spawnApple(sim);
+    }
     return sim;
 }
 
@@ -449,7 +648,14 @@ export function stepSim(sim, inputDir) {
     sim.appleSpawnMs += dt;
     while (sim.appleSpawnMs >= APPLE_SPAWN_EVERY_MS) {
         sim.appleSpawnMs -= APPLE_SPAWN_EVERY_MS;
-        if (sim.apples.length < 3) {
+        if (sim.mode === "chaos") {
+            if (countChaosApples(sim, false) < (sim.chaosTargetApples || 1)) {
+                spawnChaosApple(sim, false);
+            }
+            if (sim.chaosBait) {
+                spawnChaosApple(sim, true);
+            }
+        } else if (sim.apples.length < 3) {
             spawnApple(sim);
         }
     }
@@ -470,7 +676,7 @@ export function stepSim(sim, inputDir) {
     };
     const outOfBounds = head.x < 0 || head.y < 0 || head.x >= GRID || head.y >= GRID;
     if (outOfBounds) {
-        if (sim.mode === "wrapped") {
+        if (wrapsWalls(sim)) {
             head.x = (head.x + GRID) % GRID;
             head.y = (head.y + GRID) % GRID;
         } else if (sim.active.shield > 0) {
@@ -514,8 +720,59 @@ export function stepSim(sim, inputDir) {
     }
 
     let ateApple = false;
+    let handledBait = false;
     for (let i = 0; i < sim.apples.length; i++) {
         const apple = sim.apples[i];
+        if (apple.x === head.x && apple.y === head.y && sim.mode === "chaos" && apple.bait) {
+            sim.apples.splice(i, 1);
+            // Unshifted head above added 1 segment: trim 4 total for a net neck shrink of 3 (min length 1).
+            sim.goose.length = Math.max(1, sim.goose.length - 4);
+            sim.baitEaten = (sim.baitEaten || 0) + 1;
+            sim.fx.push({ type: "bait", x: head.x, y: head.y });
+            handledBait = true;
+            if (sim.chaosBait) {
+                spawnChaosApple(sim, true);
+            }
+            break;
+        }
+        if (apple.x === head.x && apple.y === head.y && sim.mode === "chaos") {
+            sim.combo = sim.comboTimerMs > 0 ? Math.min(5, sim.combo + 1) : 1;
+            sim.comboTimerMs = COMBO_WINDOW_MS;
+            sim.flawlessChain = sim.combo >= 5 ? sim.flawlessChain + 1 : 0;
+            sim.maxCombo = Math.max(sim.maxCombo || 1, sim.combo);
+            sim.appleEvents.push({
+                delta: Math.max(0, sim.completedTicks - sim.lastAppleTick),
+                golden: Boolean(apple.golden)
+            });
+            sim.lastAppleTick = sim.completedTicks;
+            applyNextChaosCurse(sim, apple.x, apple.y);
+            const basePoints = apple.golden ? 25 : 10;
+            sim.score += Math.round(basePoints * sim.curseMultiplier);
+            if (apple.golden) {
+                sim.goldenEaten += 1;
+            } else {
+                sim.redEaten += 1;
+            }
+            sim.applesEaten += 1;
+            sim.apples.splice(i, 1);
+            sim.traceApples.push({ x: apple.x, y: apple.y, golden: Boolean(apple.golden) });
+            sim.fx.push({
+                type: "eat",
+                x: head.x,
+                y: head.y,
+                golden: Boolean(apple.golden),
+                combo: sim.combo,
+                curses: sim.cursesActive
+            });
+            ateApple = true;
+            while (countChaosApples(sim, false) < (sim.chaosTargetApples || 1)) {
+                const beforeLen = sim.apples.length;
+                spawnChaosApple(sim, false);
+                if (sim.apples.length === beforeLen) break;
+            }
+            sim.appleSpawnMs = 0;
+            break;
+        }
         if (apple.x === head.x && apple.y === head.y) {
             sim.combo = sim.comboTimerMs > 0 ? Math.min(5, sim.combo + 1) : 1;
             sim.comboTimerMs = COMBO_WINDOW_MS;
@@ -562,8 +819,12 @@ export function stepSim(sim, inputDir) {
         }
     }
 
-    if (!ateApple) {
+    if (!ateApple && !handledBait) {
         sim.goose.pop();
+    }
+
+    if (sim.mode === "chaos") {
+        driftChaosApples(sim);
     }
 
     for (let p = sim.powerups.length - 1; p >= 0; p--) {
