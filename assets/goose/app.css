@@ -2944,3 +2944,226 @@ a {
     }
 }
 
+/* Leaderboards: trophy button, fixed menu top-3 row, post bar & modal */
+
+#menu .leaderboard-corner {
+    right: calc(max(10px, env(safe-area-inset-right)) + 132px);
+}
+
+#menu .menu-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    max-width: 340px;
+    height: 28px;
+    min-height: 28px;
+    flex: 0 0 28px;
+    margin: 0;
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 0.03em;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+}
+
+.lb-tabs {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    border-bottom: 1px solid var(--hairline);
+}
+
+.lb-tab {
+    min-height: 34px;
+    min-width: 58px;
+    padding: 3px 6px;
+    border: 0;
+    border-bottom: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: 0.05em;
+    text-transform: lowercase;
+}
+
+.lb-tab:hover {
+    color: var(--text);
+}
+
+.lb-tab[aria-selected="true"] {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+}
+
+.lb-subhead {
+    margin: 8px 0 6px;
+    color: var(--muted);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+}
+
+.lb-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.lb-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+}
+
+.lb-table th {
+    padding: 5px 4px;
+    border-bottom: 1px solid var(--hairline);
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 400;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+}
+
+.lb-table td {
+    padding: 6px 4px;
+    border-bottom: 1px solid var(--hairline);
+    color: var(--text);
+    white-space: nowrap;
+}
+
+.lb-table th:last-child,
+.lb-table td:last-child {
+    text-align: right;
+    padding-right: 0;
+}
+
+.lb-table tr.mine td {
+    color: var(--accent);
+}
+
+.lb-table tr.mine td:first-child::before {
+    content: "▪";
+    margin-right: 4px;
+}
+
+.race-btn {
+    min-height: 28px;
+    padding: 2px 8px;
+    border: 1px solid var(--hairline);
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: lowercase;
+}
+
+.race-btn:hover:not(:disabled) {
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+.race-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.lb-empty {
+    padding: 18px 0;
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    text-align: center;
+}
+
+.lb-note {
+    min-height: 14px;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+}
+
+.lb-note:empty {
+    display: none;
+}
+
+.post-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 340px;
+}
+
+.tag-input {
+    width: 64px;
+    height: 34px;
+    padding: 2px 6px;
+    border: 1px solid var(--hairline);
+    border-radius: 0;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    text-align: center;
+    outline: none;
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+.tag-input:focus {
+    border-color: var(--accent);
+}
+
+.post-btn {
+    min-height: 34px;
+    padding: 3px 11px;
+    border: 1px solid var(--hairline);
+    color: var(--text);
+}
+
+.post-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.post-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.post-status {
+    color: var(--accent);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+}
+
+.turnstile-wrap {
+    flex: 1 0 100%;
+    display: flex;
+    justify-content: center;
+    max-width: 100%;
+    overflow: hidden;
+}
+
+.turnstile-wrap:empty {
+    display: none;
+}
+
+@media (min-width: 720px) {
+    #menu .leaderboard-corner {
+        right: calc(max(18px, env(safe-area-inset-right)) + 132px);
+    }
+}
+

@@ -1,0 +1,12 @@
+name = "applegeese"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "."
+
+[vars]
+TURNSTILE_HOSTNAMES = "applegeese.com,www.applegeese.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "applegeese"
+database_id = "a50b8551-3bcb-43bc-aa98-90498fdd5eb7"
+migrations_dir = "migrations"

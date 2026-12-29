@@ -1,3 +1,16 @@
+import {
+    GRID,
+    SPRINT_APPLES,
+    POWERUP_TYPES,
+    POWERUP_DURATION,
+    DIRS,
+    OPPOSITE,
+    createSim,
+    stepSim,
+    replay,
+    wouldCollide
+} from "./sim.js";
+
 (function () {
     "use strict";
 
@@ -11,16 +24,6 @@
         return document.getElementById(id);
     };
 
-    var GRID = 16;
-    var TIME_LIMIT_MS = 60000;
-    var MAX_GHOST_STEPS = 6000;
-    var MAX_TRACE_POINTS = 100000;
-    var POWERUP_TYPES = ["speed", "shield", "rainbow"];
-    var POWERUP_DURATION = { speed: 5000, shield: 10000, rainbow: 4000 };
-    var POWERUP_PICKUP_LIFE_MS = 12000;
-    var POWERUP_SPAWN_EVERY_MS = 12000;
-    var APPLE_SPAWN_EVERY_MS = 1500;
-    var SPRINT_APPLES = 25;
     var GOLD_SPRINT_MS = 25000;
     var BPM = 112;
     var STEP_SEC = 60 / BPM / 4;
@@ -32,7 +35,6 @@
     var TURN_GRACE_MS = 90;
     var TOUCH_GRACE_WINDOW_MS = 8000;
     var RESTART_LOCKOUT_MS = 250;
-    var COMBO_WINDOW_MS = 4000;
     var SHARE_ORIGIN = "https://applegeese.com/";
 
     var SCHEME_ORDER = ["blood", "rosepine", "dawn", "paper", "catppuccin", "gruvbox", "tokyonight"];
@@ -278,20 +280,7 @@
     var GHOST_DIR_INDEX = { up: 0, right: 1, down: 2, left: 3 };
     var GHOST_INDEX_DIR = ["up", "right", "down", "left"];
 
-    var DIRS = {
-        up: { x: 0, y: -1, angle: -Math.PI / 2 },
-        down: { x: 0, y: 1, angle: Math.PI / 2 },
-        left: { x: -1, y: 0, angle: Math.PI },
-        right: { x: 1, y: 0, angle: 0 }
-    };
-    var OPPOSITE = {
-        up: "down",
-        down: "up",
-        left: "right",
-        right: "left"
-    };
-    var DIR_CODE = { up: "u", down: "d", left: "l", right: "r" };
-    var CODE_DIR = { u: "up", d: "down", l: "left", r: "right" };
+
 
     var store = {
         get: function (key, fallback) {
@@ -574,6 +563,9 @@
     var sfxOn = store.get("applegeeseSfx", "true") === "true";
     var lastTouchInputAt = -100000000;
     var statsModalOpen = false;
+    var lbModalOpen = false;
+    var lbSelectedMode = "daily";
+    var activeRaceSeedDay = null;
     var screen = "opening";
 
     (function readChallengeParams() {
@@ -742,33 +734,6 @@
             }
         }
         return color;
-    }
-
-    function hashString(value) {
-        var hash = 2166136261;
-        for (var i = 0; i < value.length; i++) {
-            hash ^= value.charCodeAt(i);
-            hash = Math.imul(hash, 16777619);
-        }
-        return hash >>> 0;
-    }
-
-    function mulberry32(seed) {
-        var a = seed >>> 0;
-        return function () {
-            a = (a + 0x6d2b79f5) | 0;
-            var t = a;
-            t = Math.imul(t ^ (t >>> 15), t | 1);
-            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-        };
-    }
-
-    function nextRandom(g) {
-        if (g.rng) {
-            return g.rng();
-        }
-        return mulberry32(g.rngState)();
     }
 
     function utcDayKey(offsetDays) {
@@ -1023,6 +988,7 @@
         var menuEl = $("schemeMenu");
         closeStyleMenu(false);
         closeStatsModal(false);
+        closeLeaderboardModal(false);
         lastPaletteTrigger = trigger;
         syncSchemeMenuChecks();
         schemeMenuOpen = true;
@@ -1247,6 +1213,7 @@
         var menuEl = $("styleMenu");
         closeSchemeMenu(false);
         closeStatsModal(false);
+        closeLeaderboardModal(false);
         lastStyleTrigger = trigger;
         syncStyleMenu();
         styleMenuOpen = true;
@@ -1309,7 +1276,7 @@
     }
 
     function anyOverlayOpen() {
-        return anyDropdownOpen() || statsModalOpen;
+        return anyDropdownOpen() || statsModalOpen || lbModalOpen;
     }
 
     function activeDropdownEl() {
@@ -2022,7 +1989,7 @@
         if (game.combo >= 3 && game.comboTimerMs > 0) {
             return true;
         }
-        return mode === "timed" && timeLeftMs > 0 && timeLeftMs <= 10000;
+        return mode === "timed" && game.timeLeftMs > 0 && game.timeLeftMs <= 10000;
     }
 
     function musicShouldSound() {
@@ -2490,6 +2457,7 @@
         closeSchemeMenu(false);
         closeStyleMenu(false);
         closeStatsModal(false);
+        closeLeaderboardModal(false);
         if (name !== "opening") {
             clearOpeningTimers();
         }
@@ -2606,7 +2574,7 @@
     }
 
     function formatSprintSeconds(ms) {
-        return (quantizeSprintMs(ms) / 1000).toFixed(1);
+        return (Math.max(0, Math.round(Number(ms) || 0)) / 1000).toFixed(1);
     }
 
     function formatSprintTime(ms) {
@@ -2779,6 +2747,7 @@
         syncStepperUI();
         syncStyleMenu();
         updateTargetPills();
+        updateMenuTopRow();
         syncToggles();
     }
 
@@ -3051,125 +3020,6 @@
         if (sfxOn) {
             playSfx("eat");
         }
-    }
-
-    /* ---------- game state & simulation ---------- */
-
-    function freeCells(g) {
-        var used = new Uint8Array(GRID * GRID);
-        g.goose.forEach(function (c) {
-            used[c.y * GRID + c.x] = 1;
-        });
-        g.apples.forEach(function (a) {
-            used[a.y * GRID + a.x] = 1;
-        });
-        g.powerups.forEach(function (p) {
-            used[p.y * GRID + p.x] = 1;
-        });
-
-        var cells = [];
-        for (var i = 0; i < used.length; i++) {
-            if (!used[i]) {
-                cells.push({ x: i % GRID, y: Math.floor(i / GRID) });
-            }
-        }
-        return cells;
-    }
-
-    function isTightPocket(g, x, y, bodySet) {
-        var dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-        var blocked = 0;
-        for (var i = 0; i < dirs.length; i++) {
-            var nx = x + dirs[i][0];
-            var ny = y + dirs[i][1];
-            if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) {
-                if (mode !== "wrapped") {
-                    blocked++;
-                }
-                continue;
-            }
-            if (bodySet[nx + "," + ny]) {
-                blocked++;
-            }
-        }
-        return blocked >= 3;
-    }
-
-    function appleCandidateCells(g, cells) {
-        if (!cells.length) {
-            return cells;
-        }
-        var bodySet = Object.create(null);
-        g.goose.forEach(function (seg) {
-            bodySet[seg.x + "," + seg.y] = true;
-        });
-
-        // Prefer cells that are not tight 1-cell dead-end pockets (3+ wall/body neighbours).
-        var openCells = cells.filter(function (c) {
-            return !isTightPocket(g, c.x, c.y, bodySet);
-        });
-        var pool = openCells.length ? openCells : cells;
-
-        // Prefer not spawning directly ahead of the goose head's immediate next tick.
-        var nextDir = g.dirQueue && g.dirQueue.length ? g.dirQueue[0] : g.dir;
-        var v = DIRS[nextDir] || DIRS.right;
-        var ax = g.goose[0].x + v.x;
-        var ay = g.goose[0].y + v.y;
-        if (mode === "wrapped") {
-            ax = (ax + GRID) % GRID;
-            ay = (ay + GRID) % GRID;
-        }
-        var noAhead = pool.filter(function (c) {
-            return !(c.x === ax && c.y === ay);
-        });
-        return noAhead.length ? noAhead : pool;
-    }
-
-    function spawnApple(g) {
-        if (g.apples.length >= 3) {
-            return;
-        }
-        var cells = appleCandidateCells(g, freeCells(g));
-        if (!cells.length) {
-            return;
-        }
-        // Deterministic filter fed through seeded mulberry32 PRNG (daily stays identical everywhere).
-        var cell = cells[Math.floor(nextRandom(g) * cells.length)];
-        var isGolden = nextRandom(g) < 0.15;
-        g.apples.push({
-            x: cell.x,
-            y: cell.y,
-            golden: g.mode === "sprint" ? false : isGolden
-        });
-    }
-
-    function spawnPowerup(g) {
-        if (g.powerups.length >= 2) {
-            return;
-        }
-        var cells = freeCells(g);
-        if (!cells.length) {
-            return;
-        }
-        var cell = cells[Math.floor(nextRandom(g) * cells.length)];
-        var type = POWERUP_TYPES[Math.floor(nextRandom(g) * POWERUP_TYPES.length)];
-        g.powerups.push({
-            x: cell.x,
-            y: cell.y,
-            type: type,
-            lifeMs: POWERUP_PICKUP_LIFE_MS,
-            maxLifeMs: POWERUP_PICKUP_LIFE_MS,
-            ageMs: 0
-        });
-    }
-
-    function recomputeSpeed(g) {
-        var baseSpeed = 1 + Math.floor(g.score / 100) * 0.5;
-        if (g.active.speed > 0) {
-            baseSpeed *= 1.5;
-        }
-        g.speed = Math.min(5, baseSpeed);
-        g.stepIntervalMs = Math.max(50, 100 / Math.sqrt(g.speed));
     }
 
     /* ---------- compact ghost encoding (tickDelta, dir + apple ticks) ---------- */
@@ -3640,99 +3490,25 @@
     }
 
     function makeGame() {
-        var startX = Math.floor(GRID * 0.25);
-        var startY = Math.floor(GRID / 2);
-        // Fixed 20x20 logical grid across all viewports. Daily seed hashes the UTC day string only.
-        var seed = mode === "daily"
-            ? hashString(dailyDay)
-            : hashString(utcDayKey(0) + "|" + mode);
-
-        var g = {
-            mode: mode,
-            goose: [{ x: startX, y: startY }],
-            dir: "right",
-            dirQueue: [],
-            grace: null,
-            lastGraceCell: null,
-            apples: [],
-            powerups: [],
-            active: { speed: 0, shield: 0, rainbow: 0 },
-            score: 0,
-            speed: 1,
-            combo: 1,
-            comboTimerMs: 0,
-            flawlessChain: 0,
-            goldenEaten: 0,
-            redEaten: 0,
-            applesEaten: 0,
-            sprintCompleted: false,
-            completedTicks: 0,
-            lastTurnTick: 0,
-            lastAppleTick: 0,
-            turnEvents: [],
-            appleEvents: [],
-            speedEvents: [],
-            lastSpeedEventTick: 0,
-            initialIntervalMs: 100,
-            lastSampledIntervalMs: 100,
-            honkFlashMs: 0,
-            shockwaves: [],
-            newUnlocks: [],
-            unlockNotices: [],
-            noticesFinalized: false,
-            sharedGhostRun: false,
-            sharedChallengeRecorded: false,
-            trace: [{ x: startX, y: startY }],
-            traceApples: [],
-            ghostReplay: null,
-            rng: mulberry32(seed),
-            rngState: seed,
-            stepAccMs: 0,
-            stepIntervalMs: 100,
-            elapsedMs: 0,
-            appleSpawnMs: 0,
-            powerupSpawnMs: 2000,
-            path: [{ x: startX, y: startY }],
-            lengths: [1],
-            times: [0],
-            dirs: ["r"],
-            particles: [],
-            shieldFlashMs: 0,
-            over: false
-        };
-
-        spawnApple(g);
-        spawnApple(g);
-        spawnApple(g);
+        var seedDay = activeRaceSeedDay || (mode === "daily" ? dailyDay : utcDayKey(0));
+        var g = createSim({ mode: mode, day: seedDay });
+        // Client-only presentation / profile fields (never read by sim.js stepSim).
+        g.honkFlashMs = 0;
+        g.shieldFlashMs = 0;
+        g.particles = [];
+        g.shockwaves = [];
+        g.newUnlocks = [];
+        g.unlockNotices = [];
+        g.noticesFinalized = false;
+        g.sharedGhostRun = false;
+        g.sharedChallengeRecorded = false;
         g.ghostReplay = makeGhostReplayState(selectGhostTokenForRun(), mode);
         g.sharedGhostRun = Boolean(g.ghostReplay && g.ghostReplay.shared);
         return g;
     }
 
     function wouldLethallyCollide(g, dirName) {
-        var v = DIRS[dirName] || DIRS.right;
-        var nx = g.goose[0].x + v.x;
-        var ny = g.goose[0].y + v.y;
-        var out = nx < 0 || ny < 0 || nx >= GRID || ny >= GRID;
-
-        if (out) {
-            if (mode === "wrapped") {
-                nx = (nx + GRID) % GRID;
-                ny = (ny + GRID) % GRID;
-            } else if (g.active.shield <= 0) {
-                return true;
-            }
-        }
-
-        if (g.active.shield <= 0) {
-            var hitBody = g.goose.slice(0, -1).some(function (seg) {
-                return seg.x === nx && seg.y === ny;
-            });
-            if (hitBody) {
-                return true;
-            }
-        }
-        return false;
+        return wouldCollide(g, dirName);
     }
 
     function isSafeGraceTurn(g, directionName) {
@@ -3747,30 +3523,28 @@
             return;
         }
 
-        // Last-millisecond grace rescue: only a valid non-colliding turn saves and cancels grace.
-        if (game.grace && game.grace.active) {
+        // Client-side turn grace only delays tick processing; input is logged inside stepSim.
+        if (uiGrace && uiGrace.active) {
             if (isSafeGraceTurn(game, directionName)) {
-                // Keep rescue direction first in queue so rapid follow-ups append behind it.
-                game.dirQueue = [directionName];
-                game.grace = null;
-                game.stepAccMs = game.stepIntervalMs;
+                uiDirQueue = [directionName];
+                uiGrace = null;
+                tickAccMs = game.stepIntervalMs;
             }
             return;
         }
 
-        // Compare against last queued direction (or current moving direction if queue empty).
-        var last = game.dirQueue.length
-            ? game.dirQueue[game.dirQueue.length - 1]
+        var last = uiDirQueue.length
+            ? uiDirQueue[uiDirQueue.length - 1]
             : game.dir;
         var a = DIRS[last];
         var b = DIRS[directionName];
         var same = a.x === b.x && a.y === b.y;
         var reverse = a.x === -b.x && a.y === -b.y;
 
-        if (same || reverse || game.dirQueue.length >= DIR_QUEUE_MAX) {
+        if (same || reverse || uiDirQueue.length >= DIR_QUEUE_MAX) {
             return;
         }
-        game.dirQueue.push(directionName);
+        uiDirQueue.push(directionName);
     }
 
     function spawnBurst(g, cx, cy, colorKey, count, opts) {
@@ -3868,176 +3642,12 @@
         }
     }
 
-    function findShieldEscape(g) {
-        var dir = g.dir;
-        var v = DIRS[dir];
-        var left = { x: v.y, y: -v.x };
-        var right = { x: -v.y, y: v.x };
-        var back = DIRS[OPPOSITE[dir]];
-        var candidates = [
-            { name: vectorName(left), v: left },
-            { name: vectorName(right), v: right },
-            { name: OPPOSITE[dir], v: back }
-        ];
-
-        for (var i = 0; i < candidates.length; i++) {
-            var c = candidates[i];
-            if (!c.name) {
-                continue;
-            }
-            var nx = g.goose[0].x + c.v.x;
-            var ny = g.goose[0].y + c.v.y;
-            if (mode === "wrapped") {
-                nx = (nx + GRID) % GRID;
-                ny = (ny + GRID) % GRID;
-            } else if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) {
-                continue;
-            }
-            var blocked = g.goose.slice(0, -1).some(function (seg) {
-                return seg.x === nx && seg.y === ny;
-            });
-            if (!blocked) {
-                return c.name;
-            }
-        }
-        return null;
-    }
-
-    function vectorName(v) {
-        if (v.x === 1) {
-            return "right";
-        }
-        if (v.x === -1) {
-            return "left";
-        }
-        if (v.y === -1) {
-            return "up";
-        }
-        if (v.y === 1) {
-            return "down";
-        }
-        return null;
-    }
-
-    function sampleSpeedChange(g) {
-        var rounded = Math.round(g.stepIntervalMs);
-        if (g.completedTicks > 0 && rounded !== g.lastSampledIntervalMs) {
-            g.speedEvents.push({
-                tick: g.completedTicks,
-                delta: Math.max(0, g.completedTicks - (g.lastSpeedEventTick || 0)),
-                intervalMs: rounded
-            });
-            g.lastSpeedEventTick = g.completedTicks;
-            g.lastSampledIntervalMs = rounded;
-        }
-    }
-
-    function stepGame(stepTimeMs) {
-        var g = game;
-        if (!g || g.over || runOver) {
-            return;
-        }
-        sampleSpeedChange(g);
-
-        var dirBeforeQueue = g.dir;
-        if (g.dirQueue.length) {
-            g.dir = g.dirQueue.shift();
-        }
-        if (g.dir !== dirBeforeQueue) {
-            g.turnEvents.push({
-                delta: Math.max(0, g.completedTicks - g.lastTurnTick),
-                dir: g.dir
-            });
-            g.lastTurnTick = g.completedTicks;
-        }
-
-        var vec = DIRS[g.dir];
-        var head = {
-            x: g.goose[0].x + vec.x,
-            y: g.goose[0].y + vec.y
-        };
-        var outOfBounds = head.x < 0 || head.y < 0 || head.x >= GRID || head.y >= GRID;
-        if (outOfBounds) {
-            if (mode === "wrapped") {
-                head.x = (head.x + GRID) % GRID;
-                head.y = (head.y + GRID) % GRID;
-            } else if (g.active.shield > 0) {
-                g.active.shield = 0;
-                head.x = (head.x + GRID) % GRID;
-                head.y = (head.y + GRID) % GRID;
-                g.shieldFlashMs = 500;
-                playSfx("shield");
-            } else {
-                endRun("crash");
-                return;
-            }
-        }
-
-        var hitsBody = g.goose.slice(0, -1).some(function (seg) {
-            return seg.x === head.x && seg.y === head.y;
-        });
-        if (hitsBody) {
-            if (g.active.shield > 0) {
-                g.active.shield = 0;
-                g.shieldFlashMs = 500;
-                playSfx("shield");
-                var escapeDir = findShieldEscape(g);
-                if (escapeDir) {
-                    g.dir = escapeDir;
-                    g.dirQueue = [];
-                    g.completedTicks += 1;
-                    recordGhostStep(g, g.goose[0], stepTimeMs);
-                    return;
-                }
-                // No adjacent escape cell: pass through once with the shield consumed.
-            } else {
-                endRun("crash");
-                return;
-            }
-        }
-
-        g.goose.unshift(head);
-        if (g.trace.length < MAX_TRACE_POINTS) {
-            g.trace.push({ x: head.x, y: head.y });
-        }
-        var eaten = false;
-
-        for (var i = 0; i < g.apples.length; i++) {
-            var apple = g.apples[i];
-            if (apple.x === head.x && apple.y === head.y) {
-                g.combo = g.comboTimerMs > 0 ? Math.min(5, g.combo + 1) : 1;
-                g.comboTimerMs = COMBO_WINDOW_MS;
-                g.flawlessChain = g.combo >= 5 ? g.flawlessChain + 1 : 0;
-                if (g.combo >= 4) {
-                    unlockStyle("stripe");
-                }
-                g.appleEvents.push({
-                    delta: Math.max(0, g.completedTicks - g.lastAppleTick),
-                    golden: apple.golden
-                });
-                g.lastAppleTick = g.completedTicks;
-                var comboMultiplier = g.combo;
-                var rainbowMultiplier = g.active.rainbow > 0 ? 2 : 1;
-                var basePoints = apple.golden ? 25 : 10;
-                g.score += basePoints * comboMultiplier * rainbowMultiplier + g.goose.length * 5;
-                if (apple.golden) {
-                    g.goldenEaten += 1;
-                } else {
-                    g.redEaten += 1;
-                }
-                g.applesEaten += 1;
-                g.apples.splice(i, 1);
-                g.traceApples.push({ x: apple.x, y: apple.y, golden: Boolean(apple.golden) });
-                eaten = true;
-
-                lifetimeStats.apples += 1;
-                if (g.mode === "classic" || g.mode === "daily") {
-                    lifetimeStats.classicDailyApples += 1;
-                }
-                updateRunLifetimeStats(g, true);
-                evaluateModeUnlocks(true);
-
-                spawnBurst(g, head.x + 0.5, head.y + 0.5, apple.golden ? "golden" : "apple", 10, {
+    function presentSimEffects(g) {
+        var fx = g.fx || [];
+        for (var i = 0; i < fx.length; i++) {
+            var ev = fx[i];
+            if (ev.type === "eat") {
+                spawnBurst(g, ev.x + 0.5, ev.y + 0.5, ev.golden ? "golden" : "apple", 10, {
                     life: 0.6,
                     speedMin: 2.2,
                     speedRand: 4.4,
@@ -4045,58 +3655,46 @@
                     sizeRatio: 0.14,
                     spread: 0.7
                 });
-                playSfx(apple.golden ? "golden" : "eat");
+                playSfx(ev.golden ? "golden" : "eat");
                 buzzEat();
-
-                if (g.mode === "sprint" && g.applesEaten >= SPRINT_APPLES) {
-                    g.sprintCompleted = true;
-                    checkRunMilestones();
-                    recordGhostStep(g, head, stepTimeMs);
-                    g.completedTicks += 1;
-                    endRun("sprint");
-                    return;
-                }
-
-                spawnApple(g);
-                g.appleSpawnMs = 0;
-                break;
-            }
-        }
-
-        if (!eaten) {
-            g.goose.pop();
-        }
-
-        for (var p = g.powerups.length - 1; p >= 0; p--) {
-            var powerup = g.powerups[p];
-            if (powerup.x === head.x && powerup.y === head.y) {
-                g.active[powerup.type] = POWERUP_DURATION[powerup.type];
-                g.score += 50;
-                spawnBurst(g, head.x + 0.5, head.y + 0.5, "accent", 16);
+            } else if (ev.type === "power") {
+                spawnBurst(g, ev.x + 0.5, ev.y + 0.5, "accent", 16);
                 playSfx("power");
-                g.powerups.splice(p, 1);
-                break;
+            } else if (ev.type === "shield") {
+                g.shieldFlashMs = 500;
+                playSfx("shield");
             }
         }
-
-        checkRunMilestones();
-        updateRunLifetimeStats(g, eaten);
-        recomputeSpeed(g);
-        recordGhostStep(g, head, stepTimeMs);
-        g.completedTicks += 1;
     }
 
-    function recordGhostStep(g, head, stepTimeMs) {
-        if (g.path.length >= MAX_GHOST_STEPS) {
+    function runOneSimTick(nextInput) {
+        var g = game;
+        if (!g || runOver) {
             return;
         }
-        var lastTime = g.times[g.times.length - 1];
-        g.path.push({ x: head.x, y: head.y });
-        g.lengths.push(g.goose.length);
-        g.times.push(Math.max(lastTime, Math.round(stepTimeMs)));
-        g.dirs.push(DIR_CODE[g.dir] || "r");
+        var applesBefore = g.applesEaten || 0;
+        stepSim(g, nextInput);
+        presentSimEffects(g);
+
+        if (g.applesEaten > applesBefore) {
+            var ateCount = g.applesEaten - applesBefore;
+            lifetimeStats.apples += ateCount;
+            if (g.mode === "classic" || g.mode === "daily") {
+                lifetimeStats.classicDailyApples += ateCount;
+            }
+            updateRunLifetimeStats(g, true);
+            evaluateModeUnlocks(true);
+        } else {
+            updateRunLifetimeStats(g, false);
+        }
+        checkRunMilestones();
+
+        if (g.over) {
+            endRun(g.reason || "crash");
+        }
     }
 
+    // Frame dt only schedules ticks and client grace feel; sim.js advances simTimeMs per tick.
     function updatePlaying(rawDt) {
         var g = game;
         if (!g || g.over || runOver || paused || anyOverlayOpen()) {
@@ -4105,109 +3703,46 @@
 
         var dt = Math.min(Math.max(0, rawDt), 250);
 
-        // g.elapsedMs advances strictly from rAF delta time while actively playing (never tied to tick rate).
-        g.elapsedMs += dt;
-
-        if (mode === "timed") {
-            timeLeftMs -= dt;
-            if (timeLeftMs <= 0) {
-                timeLeftMs = 0;
-                endRun("time");
-                return;
-            }
-        }
-
-        if (g.grace && g.grace.active) {
-            g.grace.remainingMs -= dt;
-            g.stepAccMs = g.stepIntervalMs;
-            updateParticles(g, dt / 1000);
-            if (g.grace.remainingMs <= 0) {
-                g.grace = null;
-                endRun("crash");
-            }
-            return;
-        }
-
-        if (g.comboTimerMs > 0) {
-            g.comboTimerMs = Math.max(0, g.comboTimerMs - dt);
-            if (g.comboTimerMs === 0) {
-                g.combo = 1;
-                g.flawlessChain = 0;
-            }
-        }
-
-        var speedBefore = g.active.speed > 0;
-        POWERUP_TYPES.forEach(function (type) {
-            if (g.active[type] > 0) {
-                g.active[type] = Math.max(0, g.active[type] - dt);
-            }
-        });
-        if (speedBefore !== (g.active.speed > 0)) {
-            recomputeSpeed(g);
-        }
-
-        g.powerups.forEach(function (p) {
-            p.lifeMs -= dt;
-            p.ageMs += dt;
-        });
-        g.powerups = g.powerups.filter(function (p) {
-            return p.lifeMs > 0;
-        });
-
-        g.appleSpawnMs += dt;
-        while (g.appleSpawnMs >= APPLE_SPAWN_EVERY_MS) {
-            g.appleSpawnMs -= APPLE_SPAWN_EVERY_MS;
-            if (g.apples.length < 3) {
-                spawnApple(g);
-            }
-        }
-
-        g.powerupSpawnMs += dt;
-        while (g.powerupSpawnMs >= POWERUP_SPAWN_EVERY_MS) {
-            g.powerupSpawnMs -= POWERUP_SPAWN_EVERY_MS;
-            if (g.powerups.length < 2) {
-                spawnPowerup(g);
-            }
-        }
-
         if (g.shieldFlashMs > 0) {
             g.shieldFlashMs = Math.max(0, g.shieldFlashMs - dt);
         }
 
-        g.stepAccMs += dt;
+        if (uiGrace && uiGrace.active) {
+            uiGrace.remainingMs -= dt;
+            tickAccMs = 0;
+            if (uiGrace.remainingMs <= 0) {
+                uiGrace = null;
+                runOneSimTick(null);
+            }
+            updateParticles(g, dt / 1000);
+            return;
+        }
+
+        tickAccMs += dt;
         var steps = 0;
-        while (g.stepAccMs >= g.stepIntervalMs && steps < 8 && !g.over && !runOver) {
-            var nextDir = g.dirQueue.length ? g.dirQueue[0] : g.dir;
+        while (tickAccMs >= g.stepIntervalMs && steps < 8 && !g.over && !runOver) {
+            var nextInput = uiDirQueue.length ? uiDirQueue[0] : null;
+            var nextDir = nextInput || g.dir;
             if (wouldLethallyCollide(g, nextDir)) {
                 var graceMs = currentTurnGraceMs();
-                if (graceMs <= 0) {
-                    g.stepAccMs = 0;
-                    endRun("crash");
+                if (graceMs > 0 && uiLastGraceTick !== g.ticks) {
+                    uiLastGraceTick = g.ticks;
+                    uiGrace = { active: true, remainingMs: graceMs };
+                    tickAccMs = 0;
+                    uiDirQueue = [];
                     break;
                 }
-                var headNow = g.goose[0];
-                var cellKey = headNow.x + "," + headNow.y;
-                g.stepAccMs = g.stepIntervalMs;
-                if (g.lastGraceCell !== cellKey) {
-                    g.lastGraceCell = cellKey;
-                    g.grace = { active: true, remainingMs: graceMs, cellKey: cellKey };
-                    g.dirQueue = [];
-                    break;
-                }
-                g.stepAccMs = 0;
-                endRun("crash");
-                break;
             }
-            g.stepAccMs -= g.stepIntervalMs;
-            if (g.stepAccMs < 0) {
-                g.stepAccMs = 0;
+            if (nextInput) {
+                uiDirQueue.shift();
             }
-            var stepTime = g.elapsedMs - g.stepAccMs;
-            stepGame(stepTime);
+            var intervalBefore = g.stepIntervalMs;
+            tickAccMs = Math.max(0, tickAccMs - intervalBefore);
+            runOneSimTick(nextInput);
             steps++;
         }
-        if (!g.over && g.stepAccMs > g.stepIntervalMs * 4) {
-            g.stepAccMs = g.stepIntervalMs;
+        if (!g.over && tickAccMs > g.stepIntervalMs * 4) {
+            tickAccMs = g.stepIntervalMs;
         }
 
         updateParticles(g, dt / 1000);
@@ -4708,7 +4243,10 @@
     var game = null;
     var paused = false;
     var runOver = false;
-    var timeLeftMs = TIME_LIMIT_MS;
+    var uiDirQueue = [];
+    var uiGrace = null;
+    var uiLastGraceTick = -1;
+    var tickAccMs = 0;
     var result = { score: 0, neck: 1, golden: 0, red: 0, mode: "classic" };
     var overParticlesCleaned = false;
     var lastFrame = 0;
@@ -4736,7 +4274,7 @@
         $("timeMetric").hidden = !(mode === "timed" || isSprint);
         setText(
             $("timeVal"),
-            isSprint ? formatLiveSprintTime(game.elapsedMs) : Math.max(0, Math.ceil(timeLeftMs / 1000))
+            isSprint ? formatLiveSprintTime(game.simTimeMs) : Math.max(0, Math.ceil(game.timeLeftMs / 1000))
         );
         setText(
             $("sprintProgressVal"),
@@ -4804,7 +4342,7 @@
             var targetMs = st.targetTimeMs || st.endTime || 0;
             var playerTime = timeMsOverride !== undefined
                 ? timeMsOverride
-                : quantizeSprintMs(g.elapsedMs);
+                : Math.round(g.simTimeMs);
             return Boolean(st.died || !st.finished || (targetMs > 0 && playerTime < targetMs));
         }
         var score = st.targetScore > 0 ? st.targetScore : (st.finalScore || 0);
@@ -4822,7 +4360,7 @@
     }
 
     function checkRunMilestones() {
-        if (!game || game.over) {
+        if (!game) {
             return;
         }
         if (game.goose.length >= 20) {
@@ -4831,10 +4369,10 @@
         if (game.combo >= 4 && game.comboTimerMs > 0) {
             unlockStyle("stripe");
         }
-        if (challengeTargetBeatenNow(game, game.sprintCompleted, quantizeSprintMs(game.elapsedMs))) {
+        if (challengeTargetBeatenNow(game, game.sprintCompleted, Math.round(game.simTimeMs))) {
             unlockStyle("crown");
         }
-        if (ghostReplayBeaten(game, false, quantizeSprintMs(game.elapsedMs))) {
+        if (ghostReplayBeaten(game, false, Math.round(game.simTimeMs))) {
             unlockStyle("crown");
         }
         if (game.goose.length >= 40) {
@@ -4952,10 +4490,13 @@
         closeStyleMenu(false);
         refreshHighScores();
         game = makeGame();
-        game.dirQueue = [];
+        activeRaceSeedDay = null;
+        uiDirQueue = [];
+        uiGrace = null;
+        uiLastGraceTick = -1;
+        tickAccMs = 0;
         paused = false;
         runOver = false;
-        timeLeftMs = TIME_LIMIT_MS;
         swipe = null;
         resetPadPointer();
         targetBeatAnnounced = false;
@@ -4986,6 +4527,25 @@
         syncMusic();
     }
 
+    function verifyLiveReplay(g, res) {
+        if (!g || !Array.isArray(g.inputs)) {
+            return;
+        }
+        var check = replay({ mode: g.mode, day: g.seedDay, inputs: g.inputs });
+        if (
+            !check.ok ||
+            check.score !== res.score ||
+            check.neck !== res.neck ||
+            check.ticks !== g.ticks ||
+            check.simTimeMs !== g.simTimeMs
+        ) {
+            console.warn("sim replay mismatch", {
+                live: { score: res.score, neck: res.neck, ticks: g.ticks, simTimeMs: g.simTimeMs },
+                replay: check
+            });
+        }
+    }
+
     function endRun(reason) {
         if (runOver || !game) {
             return;
@@ -4998,12 +4558,13 @@
         var g = game;
         var sprintCompleted = g.mode === "sprint" &&
             (Boolean(g.sprintCompleted) || (reason === "sprint" && g.applesEaten >= SPRINT_APPLES));
-        var timeMs = quantizeSprintMs(g.elapsedMs);
+        var timeMs = Math.round(g.simTimeMs);
 
         runOver = true;
         g.over = true;
-        g.dirQueue = [];
-        g.grace = null;
+        uiDirQueue = [];
+        uiGrace = null;
+        tickAccMs = 0;
         paused = false;
         swipe = null;
         resetPadPointer();
@@ -5018,10 +4579,12 @@
             applesEaten: g.applesEaten || 0,
             mode: g.mode || mode,
             day: (g.mode || mode) === "daily" ? dailyDay : null,
+            runDay: g.seedDay || (g.mode === "daily" ? dailyDay : utcDayKey(0)),
             timeMs: timeMs,
             sprintCompleted: sprintCompleted,
             bestTimeMs: 0,
             ghostToken: encodeGhostToken(g),
+            inputs: g.inputs,
             trace: (g.trace || []).map(function (p) { return { x: p.x, y: p.y }; }),
             traceApples: (g.traceApples || []).map(function (p) {
                 return { x: p.x, y: p.y, golden: Boolean(p.golden) };
@@ -5161,6 +4724,22 @@
         updateTargetPills();
         syncPadUI();
 
+        var canPost = (result.mode === "daily") || Boolean(result.sprintCompleted);
+        var postBar = $("postBar");
+        if (postBar) {
+            postBar.hidden = !canPost;
+            cleanupTurnstileWidget();
+            var pbBtn = $("postScoreBtn");
+            pbBtn.disabled = false;
+            pbBtn.textContent = "post";
+            var tInput = $("tagInput");
+            tInput.disabled = false;
+            tInput.value = store.get(TAG_STORE_KEY, "");
+            setText($("postStatus"), "");
+        }
+        postInFlight = false;
+        postAttemptSeq++;
+        verifyLiveReplay(g, result);
         spawnGooseExplosion(g);
         drawBoard();
         playSfx(sprintCompleted ? "golden" : "over");
@@ -5187,8 +4766,9 @@
                 ? "tap the board to resume"
                 : "space to resume"
         );
-        game.dirQueue = [];
-        game.grace = null;
+        uiDirQueue = [];
+        uiGrace = null;
+        tickAccMs = 0;
         swipe = null;
         resetPadPointer();
         syncPauseButton();
@@ -5468,6 +5048,7 @@
         }
         closeSchemeMenu(false);
         closeStyleMenu(false);
+        closeLeaderboardModal(false);
         lastStatsTrigger = trigger || $("menuStatsBtn");
         statsModalOpen = true;
         renderStatsModal();
@@ -5518,6 +5099,551 @@
             e.preventDefault();
             first.focus();
         }
+    }
+
+    /* ---------- leaderboards & Turnstile ---------- */
+
+    var LB_IDS_KEY = "gooseGameLbIds";
+    var TAG_STORE_KEY = "gooseGameTag";
+    var LB_CACHE_TTL = 30000;
+    var lbRowsCache = Object.create(null);
+    var lastLbTrigger = null;
+    var lbLastRows = [];
+    var menuTopSeq = 0;
+    var turnstileScriptPromise = null;
+    var turnstileWidgetId = null;
+    var postInFlight = false;
+    var postAttemptSeq = 0;
+    var TURNSTILE_TIMEOUT_MS = 30000;
+
+    function lbTodayDay() {
+        return utcDayKey(0);
+    }
+
+    function readLbOwnIds() {
+        try {
+            var raw = JSON.parse(store.get(LB_IDS_KEY, "{}"));
+            return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function saveLbOwnId(m, day, id) {
+        if (!id) {
+            return;
+        }
+        var map = readLbOwnIds();
+        map[m + ":" + day] = String(id);
+        var keys = Object.keys(map);
+        if (keys.length > 40) {
+            keys.sort();
+            while (keys.length > 40) {
+                delete map[keys.shift()];
+            }
+        }
+        store.set(LB_IDS_KEY, JSON.stringify(map));
+    }
+
+    function invalidateLbCache(m, day) {
+        delete lbRowsCache[m + ":" + day];
+    }
+
+    function fetchLeaderboardRows(m, day, force) {
+        if (m !== "daily" && m !== "sprint") {
+            return Promise.resolve([]);
+        }
+        var key = m + ":" + day;
+        var hit = lbRowsCache[key];
+        if (!force && hit && performance.now() - hit.t < LB_CACHE_TTL) {
+            return Promise.resolve(hit.rows);
+        }
+        return fetch(
+            "/api/leaderboard?mode=" + encodeURIComponent(m) + "&day=" + encodeURIComponent(day),
+            { credentials: "same-origin", headers: { "Accept": "application/json" } }
+        ).then(function (res) {
+            if (!res.ok) {
+                throw new Error("leaderboard http " + res.status);
+            }
+            return res.json();
+        }).then(function (data) {
+            var raw = Array.isArray(data)
+                ? data
+                : (data && Array.isArray(data.rows) ? data.rows : (data && Array.isArray(data.runs) ? data.runs : null));
+            if (!raw) {
+                throw new Error("leaderboard shape");
+            }
+            var rows = raw.slice(0, 10).map(function (r, i) {
+                return {
+                    rank: Number(r.rank) || (i + 1),
+                    tag: String(r.tag || "").toUpperCase().slice(0, 3),
+                    score: Number(r.score) || 0,
+                    timeMs: Number(r.timeMs) || 0,
+                    neck: Number(r.neck) || 0,
+                    id: String(r.id || "")
+                };
+            });
+            lbRowsCache[key] = { t: performance.now(), rows: rows };
+            return rows;
+        });
+    }
+
+    function updateMenuTopRow() {
+        var el = $("menuTopRow");
+        if (!el) {
+            return;
+        }
+        var seq = ++menuTopSeq;
+        if ((mode !== "daily" && mode !== "sprint") || !isModeUnlocked(mode)) {
+            el.textContent = "";
+            el.classList.add("slot-hidden");
+            return;
+        }
+        var day = lbTodayDay();
+        fetchLeaderboardRows(mode, day, false).then(function (rows) {
+            if (seq !== menuTopSeq) {
+                return;
+            }
+            if (!rows || !rows.length) {
+                el.textContent = "";
+                el.classList.add("slot-hidden");
+                return;
+            }
+            var parts = rows.slice(0, 3).map(function (r) {
+                var metric = mode === "sprint" ? formatSprintTime(r.timeMs) : String(r.score);
+                return r.rank + " " + r.tag + " " + metric;
+            });
+            el.textContent = parts.join("  ·  ");
+            el.title = mode + " top 3 today";
+            el.classList.remove("slot-hidden");
+        }).catch(function () {
+            if (seq === menuTopSeq) {
+                el.textContent = "";
+                el.classList.add("slot-hidden");
+            }
+        });
+    }
+
+    function renderLbTabs() {
+        $("lbTabDaily").setAttribute("aria-selected", String(lbSelectedMode === "daily"));
+        $("lbTabSprint").setAttribute("aria-selected", String(lbSelectedMode === "sprint"));
+        $("lbTabDaily").classList.toggle("active", lbSelectedMode === "daily");
+        $("lbTabSprint").classList.toggle("active", lbSelectedMode === "sprint");
+    }
+
+    function renderLbTable(rows, m, failed) {
+        renderLbTabs();
+        setText($("lbScoreHead"), m === "sprint" ? "time" : "score");
+        setText($("lbSubhead"), "today · utc · " + lbTodayDay());
+        setText($("lbNote"), "");
+
+        var tbody = $("lbTableBody");
+        tbody.replaceChildren();
+
+        if (failed) {
+            lbLastRows = [];
+            $("lbTableWrap").hidden = true;
+            $("lbEmpty").hidden = true;
+            setText($("lbNote"), "offline");
+            return;
+        }
+
+        lbLastRows = rows || [];
+        if (!lbLastRows.length) {
+            $("lbTableWrap").hidden = true;
+            $("lbEmpty").hidden = false;
+            setText($("lbEmpty"), "no runs yet today");
+            return;
+        }
+
+        $("lbEmpty").hidden = true;
+        $("lbTableWrap").hidden = false;
+        var ownIds = readLbOwnIds();
+        var ownKey = m + ":" + lbTodayDay();
+        lbLastRows.forEach(function (row) {
+            var tr = document.createElement("tr");
+            if (row.id && ownIds[ownKey] === row.id) {
+                tr.className = "mine";
+            }
+
+            var tdRank = document.createElement("td");
+            tdRank.textContent = String(row.rank);
+            var tdTag = document.createElement("td");
+            tdTag.textContent = row.tag;
+            var tdScore = document.createElement("td");
+            tdScore.textContent = m === "sprint" ? formatSprintTime(row.timeMs) : String(row.score);
+            var tdNeck = document.createElement("td");
+            tdNeck.textContent = String(row.neck);
+
+            var tdRace = document.createElement("td");
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "race-btn";
+            btn.textContent = "race";
+            btn.setAttribute("data-race-id", row.id);
+            btn.setAttribute("aria-label", "Race ghost " + row.tag + " rank " + row.rank);
+            btn.addEventListener("click", function () {
+                raceFromLeaderboard(row, btn);
+            });
+            tdRace.appendChild(btn);
+
+            tr.appendChild(tdRank);
+            tr.appendChild(tdTag);
+            tr.appendChild(tdScore);
+            tr.appendChild(tdNeck);
+            tr.appendChild(tdRace);
+            tbody.appendChild(tr);
+        });
+    }
+
+    function loadLeaderboardModal(force) {
+        var m = lbSelectedMode;
+        var day = lbTodayDay();
+        renderLbTabs();
+        setText($("lbScoreHead"), m === "sprint" ? "time" : "score");
+        fetchLeaderboardRows(m, day, Boolean(force)).then(function (rows) {
+            if (!lbModalOpen || lbSelectedMode !== m) {
+                return;
+            }
+            renderLbTable(rows, m, false);
+        }).catch(function () {
+            if (!lbModalOpen || lbSelectedMode !== m) {
+                return;
+            }
+            renderLbTable([], m, true);
+        });
+    }
+
+    function openLeaderboardModal(initialMode, trigger) {
+        closeSchemeMenu(false);
+        closeStyleMenu(false);
+        closeStatsModal(false);
+        lbSelectedMode = initialMode === "sprint" ? "sprint" : "daily";
+        lastLbTrigger = trigger || $("menuLeaderboardBtn");
+        lbModalOpen = true;
+        $("leaderboardBackdrop").hidden = false;
+        $("menuLeaderboardBtn").setAttribute("aria-expanded", "true");
+        $("lbEmpty").hidden = true;
+        $("lbTableWrap").hidden = true;
+        renderLbTabs();
+        loadLeaderboardModal(false);
+        try {
+            $("lbCloseBtn").focus({ preventScroll: true });
+        } catch (e) {
+            $("lbCloseBtn").focus();
+        }
+    }
+
+    function closeLeaderboardModal(restoreFocus) {
+        var wasOpen = lbModalOpen;
+        lbModalOpen = false;
+        var bd = $("leaderboardBackdrop");
+        if (bd) {
+            bd.hidden = true;
+        }
+        var triggerBtn = $("menuLeaderboardBtn");
+        if (triggerBtn) {
+            triggerBtn.setAttribute("aria-expanded", "false");
+        }
+        if (restoreFocus && wasOpen && lastLbTrigger && lastLbTrigger.getClientRects().length > 0) {
+            try {
+                lastLbTrigger.focus({ preventScroll: true });
+            } catch (e) {
+                lastLbTrigger.focus();
+            }
+        }
+    }
+
+    function trapLbModalFocus(e) {
+        var modal = $("leaderboardModal");
+        var focusables = Array.prototype.slice.call(
+            modal.querySelectorAll("button, input, [href], [tabindex]:not([tabindex='-1'])")
+        ).filter(function (el) { return !el.disabled; });
+        if (!focusables.length) {
+            e.preventDefault();
+            return;
+        }
+        var first = focusables[0];
+        var last = focusables[focusables.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
+            e.preventDefault();
+            first.focus();
+        }
+    }
+
+    function raceFromLeaderboard(row, btn) {
+        if (!row || !row.id) {
+            return;
+        }
+        if (btn) {
+            btn.disabled = true;
+        }
+        setText($("lbNote"), "loading ghost…");
+        fetch("/api/ghost/" + encodeURIComponent(row.id), {
+            credentials: "same-origin",
+            headers: { "Accept": "application/json" }
+        }).then(function (res) {
+            if (!res.ok) {
+                throw new Error("ghost http " + res.status);
+            }
+            return res.json();
+        }).then(function (data) {
+            if (!data || (data.mode !== "daily" && data.mode !== "sprint") || typeof data.ghost !== "string") {
+                throw new Error("ghost shape");
+            }
+            var decoded = decodeGhostToken(data.ghost);
+            if (!isDecodedGhostUsable(decoded)) {
+                throw new Error("ghost grid mismatch");
+            }
+
+            closeLeaderboardModal(false);
+            // Direct ghost race: allow this board even if locally locked, without touching saved ghost pref.
+            unlockMode(data.mode, false);
+            mode = data.mode;
+            if (data.mode === "daily") {
+                dailyDay = data.day;
+            }
+            activeRaceSeedDay = data.day;
+            challengeTarget = null;
+            lastRunBeatTarget = false;
+
+            linkGhostData = decoded;
+            linkGhostMode = data.mode;
+            linkGhostDay = data.mode === "daily" ? dailyDay : null;
+            linkGhostBeat = null;
+            linkGhostSession = true;
+            syncToggles();
+            startRun();
+        }).catch(function () {
+            if (btn) {
+                btn.disabled = false;
+            }
+            setText($("lbNote"), "ghost unavailable");
+        });
+    }
+
+    function cleanupTurnstileWidget() {
+        if (window.turnstile && turnstileWidgetId !== null) {
+            try {
+                window.turnstile.remove(turnstileWidgetId);
+            } catch (e) {
+                // Widget may already be gone.
+            }
+        }
+        turnstileWidgetId = null;
+        var box = $("turnstileBox");
+        if (box) {
+            box.replaceChildren();
+        }
+    }
+
+    function loadTurnstileScript() {
+        if (window.turnstile && typeof window.turnstile.render === "function") {
+            return Promise.resolve();
+        }
+        if (turnstileScriptPromise) {
+            return turnstileScriptPromise;
+        }
+        turnstileScriptPromise = new Promise(function (resolve, reject) {
+            var existing = document.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]');
+            var s = existing || document.createElement("script");
+            s.addEventListener("load", function () {
+                if (window.turnstile && typeof window.turnstile.render === "function") {
+                    resolve();
+                } else {
+                    turnstileScriptPromise = null;
+                    reject(new Error("turnstile missing"));
+                }
+            }, { once: true });
+            s.addEventListener("error", function () {
+                turnstileScriptPromise = null;
+                reject(new Error("turnstile load failed"));
+            }, { once: true });
+            if (!existing) {
+                s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+                s.async = true;
+                s.defer = true;
+                document.head.appendChild(s);
+            }
+        });
+        return turnstileScriptPromise;
+    }
+
+    function getTurnstileToken() {
+        return loadTurnstileScript().then(function () {
+            return new Promise(function (resolve, reject) {
+                var box = $("turnstileBox");
+                cleanupTurnstileWidget();
+                if (box && typeof box.scrollIntoView === "function") {
+                    try {
+                        box.scrollIntoView({ block: "center" });
+                    } catch (e) {
+                        box.scrollIntoView();
+                    }
+                }
+                var settled = false;
+                var timer = setTimeout(function () {
+                    if (settled) {
+                        return;
+                    }
+                    settled = true;
+                    resetTurnstileBeforeRetry();
+                    cleanupTurnstileWidget();
+                    var timeoutErr = new Error("turnstile timeout");
+                    timeoutErr.isTurnstile = true;
+                    reject(timeoutErr);
+                }, TURNSTILE_TIMEOUT_MS);
+                var failTurnstile = function (msg) {
+                    if (settled) {
+                        return;
+                    }
+                    settled = true;
+                    clearTimeout(timer);
+                    resetTurnstileBeforeRetry();
+                    cleanupTurnstileWidget();
+                    var err = new Error(msg);
+                    err.isTurnstile = true;
+                    reject(err);
+                };
+                try {
+                    turnstileWidgetId = window.turnstile.render(box, {
+                        sitekey: "0x4AAAAAAHGmCadGYXrbFDvo",
+                        action: "leaderboard",
+                        callback: function (token) {
+                            if (settled) {
+                                return;
+                            }
+                            settled = true;
+                            clearTimeout(timer);
+                            resolve(token);
+                        },
+                        "error-callback": function () {
+                            failTurnstile("turnstile error");
+                        },
+                        "expired-callback": function () {
+                            failTurnstile("turnstile expired");
+                        }
+                    });
+                } catch (e) {
+                    failTurnstile("turnstile render failed");
+                }
+            });
+        });
+    }
+
+    function resetTurnstileBeforeRetry() {
+        if (window.turnstile && turnstileWidgetId !== null) {
+            try {
+                window.turnstile.reset(turnstileWidgetId);
+            } catch (e) {
+                // Ignore reset failures.
+            }
+        }
+    }
+
+    function postCurrentScore() {
+        if (postInFlight || !game || !result || $("postBar").hidden) {
+            return;
+        }
+        var runMode = result.mode || mode;
+        var isDaily = runMode === "daily";
+        var isDoneSprint = runMode === "sprint" && Boolean(result.sprintCompleted);
+        if (!isDaily && !isDoneSprint) {
+            return;
+        }
+
+        var tagInput = $("tagInput");
+        var btn = $("postScoreBtn");
+        var tag = String(tagInput.value || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
+        tagInput.value = tag;
+        if (!/^[A-Z0-9]{3}$/.test(tag)) {
+            setText($("postStatus"), "3 letters or digits");
+            tagInput.focus();
+            return;
+        }
+        store.set(TAG_STORE_KEY, tag);
+
+        var postDay = isDaily ? (result.day || result.runDay) : (result.runDay || utcDayKey(0));
+        var inputs = Array.isArray(result.inputs) ? result.inputs : (game.inputs || []);
+
+        postInFlight = true;
+        var attemptId = ++postAttemptSeq;
+        btn.disabled = true;
+        btn.textContent = "posting";
+        tagInput.disabled = true;
+        setText($("postStatus"), "verifying…");
+
+        getTurnstileToken().then(function (token) {
+            if (attemptId !== postAttemptSeq) {
+                return null;
+            }
+            setText($("postStatus"), "sending…");
+            return fetch("/api/score", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    mode: runMode,
+                    day: postDay,
+                    tag: tag,
+                    inputs: inputs,
+                    ghost: result.ghostToken || "",
+                    turnstile: token
+                })
+            }).then(function (res) {
+                return res.json().catch(function () { return null; }).then(function (data) {
+                    return { ok: res.ok && Boolean(data && data.ok), data: data };
+                });
+            });
+        }).then(function (out) {
+            if (attemptId !== postAttemptSeq || !out) {
+                return;
+            }
+            if (out.ok) {
+                var d = out.data;
+                var msg = "rank #" + d.rank;
+                if (typeof d.score === "number") {
+                    msg += " · " + d.score;
+                } else if (typeof d.timeMs === "number") {
+                    msg += " · " + formatSprintTime(d.timeMs);
+                }
+                setText($("postStatus"), msg);
+                saveLbOwnId(runMode, postDay, d.id);
+                invalidateLbCache(runMode, postDay);
+                cleanupTurnstileWidget();
+                // Keep disabled after success.
+                btn.disabled = true;
+                btn.textContent = "posted";
+                tagInput.disabled = false;
+                postInFlight = false;
+                updateMenuTopRow();
+                return;
+            }
+
+            var errMsg = "could not post";
+            if (out.data && typeof out.data.error === "string" && out.data.error) {
+                errMsg = out.data.error.slice(0, 32);
+            }
+            resetTurnstileBeforeRetry();
+            setText($("postStatus"), errMsg);
+            btn.disabled = false;
+            btn.textContent = "post";
+            tagInput.disabled = false;
+            postInFlight = false;
+        }).catch(function (err) {
+            if (attemptId !== postAttemptSeq) {
+                return;
+            }
+            resetTurnstileBeforeRetry();
+            setText($("postStatus"), err && err.isTurnstile ? "verification failed" : "offline");
+            btn.disabled = false;
+            btn.textContent = "post";
+            tagInput.disabled = false;
+            postInFlight = false;
+        });
     }
 
     /* ---------- run trace PNG ---------- */
@@ -5743,72 +5869,6 @@
         });
     }
 
-    function nudgeGoldenApples() {
-        if (!game || !game.goose.length) {
-            return;
-        }
-        var hx = game.goose[0].x;
-        var hy = game.goose[0].y;
-        var occupied = Object.create(null);
-
-        game.goose.forEach(function (seg) {
-            occupied[seg.x + "," + seg.y] = true;
-        });
-        game.apples.forEach(function (a) {
-            occupied[a.x + "," + a.y] = true;
-        });
-        game.powerups.forEach(function (p) {
-            occupied[p.x + "," + p.y] = true;
-        });
-
-        game.apples.forEach(function (a) {
-            if (!a.golden) {
-                return;
-            }
-            var oldDist = Math.abs(a.x - hx) + Math.abs(a.y - hy);
-            if (oldDist > 4 || oldDist === 0) {
-                return;
-            }
-            var dx = hx - a.x;
-            var dy = hy - a.y;
-            var steps = [];
-            if (Math.abs(dx) >= Math.abs(dy) && dx !== 0) {
-                steps.push({ x: dx > 0 ? 1 : -1, y: 0 });
-            }
-            if (dy !== 0) {
-                steps.push({ x: 0, y: dy > 0 ? 1 : -1 });
-            }
-            if (dx !== 0 && Math.abs(dx) < Math.abs(dy)) {
-                steps.unshift({ x: dx > 0 ? 1 : -1, y: 0 });
-            }
-
-            for (var i = 0; i < steps.length; i++) {
-                var nx = a.x + steps[i].x;
-                var ny = a.y + steps[i].y;
-                if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) {
-                    continue;
-                }
-                var newDist = Math.abs(nx - hx) + Math.abs(ny - hy);
-                if (newDist >= oldDist || occupied[nx + "," + ny]) {
-                    continue;
-                }
-                delete occupied[a.x + "," + a.y];
-                a.x = nx;
-                a.y = ny;
-                occupied[nx + "," + ny] = true;
-                // Tiny 4-square accent sparkle on the nudged golden apple.
-                spawnBurst(game, nx + 0.5, ny + 0.5, "accent", 4, {
-                    life: 0.42,
-                    speedMin: 1.5,
-                    speedRand: 2.5,
-                    sizeRatio: 0.11,
-                    drag: 3
-                });
-                break;
-            }
-        });
-    }
-
     function triggerHonk() {
         if (screen !== "play" || !game || runOver || game.over) {
             return;
@@ -5845,7 +5905,7 @@
             addBloomAt(ix, iy, 0.95, true);
         }
 
-        nudgeGoldenApples();
+        // Honk stays audio/visual only so tick-based input replays never diverge.
 
         var btn = $("honkBtn");
         btn.classList.add("honk-fired");
@@ -6218,6 +6278,16 @@
         }
         var key = e.key;
 
+        if (lbModalOpen) {
+            if (key === "Escape") {
+                e.preventDefault();
+                closeLeaderboardModal(true);
+            } else if (key === "Tab") {
+                trapLbModalFocus(e);
+            }
+            return;
+        }
+
         if (statsModalOpen) {
             if (key === "Escape") {
                 e.preventDefault();
@@ -6332,8 +6402,8 @@
 
         if (screen === "over") {
             var overTag = e.target && e.target.tagName;
-            var overInteractive = overTag === "BUTTON" || overTag === "A";
-            if (lower === "r" || ((!overInteractive) && (key === " " || e.code === "Space" || key === "Enter"))) {
+            var overInteractive = overTag === "BUTTON" || overTag === "A" || overTag === "INPUT" || overTag === "TEXTAREA";
+            if (!overInteractive && (lower === "r" || key === " " || e.code === "Space" || key === "Enter")) {
                 e.preventDefault();
                 if (!e.repeat && performance.now() - gameOverShownAt >= RESTART_LOCKOUT_MS) {
                     startRun();
@@ -6692,6 +6762,51 @@
         }
         closeStatsModal(true);
     });
+
+    $("menuLeaderboardBtn").addEventListener("click", function () {
+        if (lbModalOpen) {
+            closeLeaderboardModal(true);
+        } else {
+            openLeaderboardModal(mode === "sprint" ? "sprint" : "daily", this);
+        }
+    });
+    $("lbCloseBtn").addEventListener("click", function () {
+        closeLeaderboardModal(true);
+    });
+    document.querySelectorAll("[data-lb-mode]").forEach(function (tab) {
+        tab.addEventListener("click", function () {
+            var nextMode = tab.getAttribute("data-lb-mode");
+            if (nextMode !== "daily" && nextMode !== "sprint") {
+                return;
+            }
+            lbSelectedMode = nextMode;
+            renderLbTabs();
+            loadLeaderboardModal(false);
+        });
+    });
+    document.addEventListener("click", function (e) {
+        if (!lbModalOpen) {
+            return;
+        }
+        var t = e.target;
+        if ($("leaderboardModal").contains(t) || (t && t.closest && t.closest("#menuLeaderboardBtn"))) {
+            return;
+        }
+        closeLeaderboardModal(false);
+    });
+
+    $("tagInput").addEventListener("input", function () {
+        var el = $("tagInput");
+        el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
+    });
+    $("tagInput").addEventListener("keydown", function (e) {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+            e.preventDefault();
+            postCurrentScore();
+        }
+    });
+    $("postScoreBtn").addEventListener("click", postCurrentScore);
 
     $("play").addEventListener("touchmove", function (e) {
         if (e.cancelable) {

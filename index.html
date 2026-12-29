@@ -53,8 +53,8 @@
             content="Goose Game — grow the longest neck in an apple orchard"
         />
 
-        <link rel="stylesheet" href="assets/goose/app.css?v=1b5932d956" />
-        <script src="assets/goose/app.js?v=135a77fa09" defer></script>
+        <link rel="stylesheet" href="assets/goose/app.css?v=aa6b3fe4ac" />
+        <script type="module" src="assets/goose/app.js?v=2d738fc51d" defer></script>
     </head>
 
     <body>
@@ -164,6 +164,32 @@
                         <rect x="5.75" y="9" width="4.5" height="4.5" />
                     </svg>
                     <span class="style-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                </button>
+                <button
+                    type="button"
+                    class="icon-btn corner leaderboard-corner rise"
+                    id="menuLeaderboardBtn"
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                    aria-controls="leaderboardModal"
+                    aria-label="Leaderboard"
+                    title="leaderboard"
+                >
+                    <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 16 16"
+                        aria-hidden="true"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.6"
+                        stroke-linecap="square"
+                        stroke-linejoin="miter"
+                    >
+                        <path d="M4.5 3h7v4.5L8 9.5 4.5 7.5V3z" />
+                        <path d="M4.5 4.5H2v2l2.5 1.2M11.5 4.5H14v2l-2.5 1.2" />
+                        <path d="M8 9.5V12M5.5 12h5" />
+                    </svg>
                 </button>
                 <button
                     type="button"
@@ -306,6 +332,8 @@
                             <div class="target-pill slot-hidden" id="menuTarget"></div>
                         </div>
                     </div>
+
+                    <div class="menu-top-row slot-hidden" id="menuTopRow" aria-live="polite"></div>
 
                     <div class="toggles rise">
                         <button
@@ -550,6 +578,28 @@
                         <button type="button" class="share-action" id="bskyBtn">bluesky</button>
                     </div>
                     <div id="shareNote" aria-live="polite"></div>
+                    <div class="post-bar" id="postBar" hidden>
+                        <input
+                            type="text"
+                            id="tagInput"
+                            class="tag-input"
+                            maxlength="3"
+                            value=""
+                            placeholder="AAA"
+                            autocomplete="off"
+                            autocapitalize="characters"
+                            spellcheck="false"
+                            aria-label="3-letter tag"
+                        />
+                        <button type="button" class="share-action post-btn" id="postScoreBtn">post</button>
+                        <span class="post-status" id="postStatus" aria-live="polite"></span>
+                        <div
+                            class="turnstile-wrap"
+                            id="turnstileBox"
+                            data-sitekey="0x4AAAAAAHGmCadGYXrbFDvo"
+                            data-action="leaderboard"
+                        ></div>
+                    </div>
                     <div class="over-footer">
                         <button type="button" class="primary again-btn" id="againBtn">
                             play again
@@ -627,6 +677,75 @@
                     </div>
                     <h3 class="achievements-title">achievements</h3>
                     <div class="achievement-list" id="achievementList"></div>
+                </section>
+            </div>
+
+            <div class="modal-backdrop" id="leaderboardBackdrop" hidden>
+                <section
+                    class="stats-modal leaderboard-modal"
+                    id="leaderboardModal"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="lbModalTitle"
+                    tabindex="-1"
+                >
+                    <div class="stats-modal-head">
+                        <h2 id="lbModalTitle">leaderboard</h2>
+                        <button
+                            type="button"
+                            class="icon-btn stats-close"
+                            id="lbCloseBtn"
+                            aria-label="Close leaderboard"
+                            title="close"
+                        >
+                            <svg
+                                width="14"
+                                height="14"
+                                viewBox="0 0 14 14"
+                                aria-hidden="true"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.6"
+                            >
+                                <path d="M2.5 2.5l9 9M11.5 2.5l-9 9" />
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="lb-tabs" role="tablist" aria-label="Leaderboard mode">
+                        <button
+                            type="button"
+                            class="lb-tab active"
+                            id="lbTabDaily"
+                            data-lb-mode="daily"
+                            role="tab"
+                            aria-selected="true"
+                        >daily</button>
+                        <button
+                            type="button"
+                            class="lb-tab"
+                            id="lbTabSprint"
+                            data-lb-mode="sprint"
+                            role="tab"
+                            aria-selected="false"
+                        >sprint</button>
+                    </div>
+                    <div class="lb-subhead" id="lbSubhead">today · utc</div>
+                    <div class="lb-table-wrap" id="lbTableWrap" hidden>
+                        <table class="lb-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">#</th>
+                                    <th scope="col">tag</th>
+                                    <th scope="col" id="lbScoreHead">score</th>
+                                    <th scope="col">neck</th>
+                                    <th scope="col"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="lbTableBody"></tbody>
+                        </table>
+                    </div>
+                    <div class="lb-empty" id="lbEmpty" hidden>no runs yet today</div>
+                    <div class="lb-note" id="lbNote" aria-live="polite"></div>
                 </section>
             </div>
         </main>

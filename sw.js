@@ -1,12 +1,13 @@
 const CACHE_PREFIX = "applegeese-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v14";
+const CACHE_NAME = CACHE_PREFIX + "shell-v15";
 const SHELL = [
     "/",
     "/index.html",
     "/favicon.svg",
     "/manifest.webmanifest",
-    "/assets/goose/app.css?v=1b5932d956",
-    "/assets/goose/app.js?v=135a77fa09"
+    "/assets/goose/app.css?v=aa6b3fe4ac",
+    "/assets/goose/app.js?v=2d738fc51d",
+    "/assets/goose/sim.js"
 ];
 
 self.addEventListener("install", (event) => {
@@ -75,6 +76,10 @@ self.addEventListener("fetch", (event) => {
 
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) {
+        return;
+    }
+    if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+        // Never intercept or cache API requests (leaderboards, posts, ghosts).
         return;
     }
 
