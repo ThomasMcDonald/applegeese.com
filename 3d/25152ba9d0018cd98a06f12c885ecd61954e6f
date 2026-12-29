@@ -1,0 +1,38 @@
+scripts/solver-test.mjs
+  s_c5fec7fa841da2::t_d8d156654a5e8e 15,125-126,146,172
+assets/goose/app.js
+  s_c5fec7fa841da2::t_b1ab96eba98123 11-12,744-746,2572,2617,2647,2964-2965,2970-2972,2991-2992,3009-3010,3023,3027-3029,3087-3088,3093,3101,3346-3359,3614,5600,5604,5607-5608,5620,5645-5646,5707,5753,5911-5912,6983-6985,6989,7667,7672,7688,7871
+functions/_lib/card.js
+  s_c5fec7fa841da2::t_d8d156654a5e8e 247-248
+functions/api/post/start.js
+  s_c5fec7fa841da2::t_d8d156654a5e8e 3,18-30
+assets/goose/app.css
+  s_c5fec7fa841da2::t_764d799e60b030 3842-3850
+index.html
+  s_c5fec7fa841da2::t_b95c15797ce866 56-57
+  s_c5fec7fa841da2::t_764d799e60b030 484
+sw.js
+  s_c5fec7fa841da2::t_b95c15797ce866 2,8-9
+functions/api/post/score.js
+  s_c5fec7fa841da2::t_d8d156654a5e8e 15,41-51,165-167,242-243,254-255,271-272,320,332,342
+migrations/0007_rules_version.sql
+  s_c5fec7fa841da2::t_d8d156654a5e8e 1
+assets/goose/sim.js
+  s_c5fec7fa841da2::t_a1dda10727e724 24-35,282-283,296-341,365-372,497,567,611-613,625,662-666,928,945,975,1168,1234,1266-1268,1309,1313-1314,1323-1331,1387
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3d25152ba9d0018cd98a06f12c885ecd61954e6f",
+  "prompts": {},
+  "sessions": {
+    "s_c5fec7fa841da2": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4097d1a0ffelJ28o24Svv86OP",
+        "model": "kimi-k3.2-flash"
+      },
+      "human_author": "ThomasMcDonald <thomasmcdonald1996@gmail.com>"
+    }
+  }
+}
