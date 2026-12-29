@@ -1996,6 +1996,9 @@ import {
         if (!musicOn || document.hidden) {
             return false;
         }
+        if (screen === "opening" && !leavingOpening) {
+            return false;
+        }
         return !(screen === "play" && paused);
     }
 
@@ -2426,6 +2429,11 @@ import {
         saveLifetimeStats();
         addBloomForElement(btn, 1.2);
         playHonkSound(Number(btn.getAttribute("data-goose")) || 0);
+
+        musicOn = true;
+        store.set("applegeeseMusic", "true");
+        syncToggles();
+        syncMusic();
 
         var pop = btn.querySelector(".goose-pop");
         pop.classList.remove("pop");
